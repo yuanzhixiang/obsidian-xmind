@@ -68,6 +68,8 @@ export interface XMindTopicNode {
     labelTexts: string[];
     notes?: unknown;
     noteText?: string;
+    /** Rich text of the note (`realHTML`), when the file has one. */
+    noteHtml?: string;
     image?: XMindTopicImage;
     numbering?: unknown;
     numberingText?: string;
@@ -630,6 +632,14 @@ function normalizeNoteText(value: unknown): string | undefined {
     return undefined;
 }
 
+function normalizeNoteHtml(value: unknown): string | undefined {
+    if (!isRecord(value) || !isRecord(value.realHTML)) {
+        return undefined;
+    }
+
+    return normalizeString(value.realHTML.content);
+}
+
 function normalizeNumberingText(value: unknown): string | undefined {
     if (typeof value === 'string' && value.trim()) {
         return value.trim();
@@ -889,6 +899,7 @@ function parseTopic(
             labels: [],
             labelTexts: [],
             noteText: undefined,
+            noteHtml: undefined,
             numberingText: undefined,
             taskInfo: undefined,
             attachments: [],
@@ -934,6 +945,7 @@ function parseTopic(
         labelTexts: normalizeLabelTexts(labels),
         notes: topic.notes,
         noteText: normalizeNoteText(topic.notes),
+        noteHtml: normalizeNoteHtml(topic.notes),
         image: normalizeImage(topic.image, resources),
         numbering: topic.numbering,
         numberingText: normalizeNumberingText(topic.numbering),

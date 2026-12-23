@@ -86,6 +86,7 @@ export interface MindMapLayoutTopic {
     audioText?: string;
     hasLink: boolean;
     noteText?: string;
+    noteHtml?: string;
     inlineIcons: MindMapInlineIcons;
     labels: MindMapLabelLine[];
     image?: MindMapImageLayout;
@@ -139,6 +140,7 @@ interface DraftTopic {
     extraIconCount: number;
     hasLink: boolean;
     noteText?: string;
+    noteHtml?: string;
     leftIconWidth: number;
     rightIconWidth: number;
     horizontalPadding: number;
@@ -422,6 +424,7 @@ function createDraft(
         (audioText ? 1 : 0);
     const hasLink = topic.href !== undefined;
     const noteText = topic.noteText;
+    const noteHtml = topic.noteHtml;
     const labelTexts = topic.labelTexts;
     const labelWidths = labelTexts.map(labelWidth);
     const labelRowWidth =
@@ -545,6 +548,7 @@ function createDraft(
         extraIconCount,
         hasLink,
         noteText,
+        noteHtml,
         leftIconWidth,
         rightIconWidth,
         horizontalPadding,
@@ -853,6 +857,7 @@ function placeDraft(
         audioText: draft.audioText,
         hasLink: draft.hasLink,
         noteText: draft.noteText,
+        noteHtml: draft.noteHtml,
         inlineIcons: createInlineIcons(draft),
         labels: createLabelLines(draft),
         image: createImageLayout(draft),
@@ -1148,6 +1153,7 @@ export function layoutMindMap(
         audioText: rootDraft.audioText,
         hasLink: rootDraft.hasLink,
         noteText: rootDraft.noteText,
+        noteHtml: rootDraft.noteHtml,
         inlineIcons: createInlineIcons(rootDraft),
         labels: createLabelLines(rootDraft),
         image: createImageLayout(rootDraft),

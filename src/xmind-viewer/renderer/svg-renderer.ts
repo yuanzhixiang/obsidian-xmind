@@ -14,6 +14,7 @@ import {
     MindMapLayout,
     MindMapLayoutTopic,
 } from './layout';
+import { openNotePopover } from './note-popover';
 import {
     createXMindStyleResolver,
     XMindResolvedLineObjectStyle,
@@ -1711,10 +1712,11 @@ function textAnchor(textAlign: string): string {
 function appendTopicMarkers(
     ownerDocument: Document,
     node: SVGGElement,
-    topic: MindMapLayoutTopic
+    topic: MindMapLayoutTopic,
+    locale: XMindLocale
 ): void {
     appendNumberingAndTask(ownerDocument, node, topic);
-    appendInlineIcons(ownerDocument, node, topic);
+    appendInlineIcons(ownerDocument, node, topic, locale);
 }
 
 /** Numbering and task info keep a row of their own above the text. */
@@ -1828,7 +1830,8 @@ function appendNumberingAndTask(
 function appendInlineIcons(
     ownerDocument: Document,
     node: SVGGElement,
-    topic: MindMapLayoutTopic
+    topic: MindMapLayoutTopic,
+    locale: XMindLocale
 ): void {
     const { leftX, rightX, y } = topic.inlineIcons;
     const slot = TOPIC_MARKER_SIZE + TOPIC_MARKER_GAP;
@@ -1863,7 +1866,9 @@ function appendInlineIcons(
         );
     }
     if (topic.noteText) {
-        rightIcons.push((x) => appendNoteIcon(ownerDocument, node, topic, x, y));
+        rightIcons.push((x) =>
+            appendNoteIcon(ownerDocument, node, topic, x, y, locale)
+        );
     }
     if (topic.hasLink) {
         rightIcons.push((x) => appendLinkIcon(ownerDocument, node, topic, x, y));
@@ -1937,7 +1942,8 @@ function appendNoteIcon(
     node: SVGGElement,
     topic: MindMapLayoutTopic,
     x: number,
-    y: number
+    y: number,
+    locale: XMindLocale
 ): void {
     const noteX = x;
     const note = createSvgElement(ownerDocument, 'g');
@@ -1946,10 +1952,39 @@ function appendNoteIcon(
         'data-note': topic.noteText ?? '',
     });
     note.classList.add('xmind-topic-note');
+    const noteTitle = translateXMind(locale, 'noteTitle');
+    setAttributes(note, {
+        role: 'button',
+        tabindex: 0,
+        'aria-label': noteTitle,
+    });
 
     const title = createSvgElement(ownerDocument, 'title');
-    title.textContent = topic.noteText ?? '';
+    title.textContent = noteTitle;
     note.appendChild(title);
+
+    // A larger hit area, so the three thin lines are easy to click.
+    const hit = createSvgElement(ownerDocument, 'rect');
+    setAttributes(hit, {
+        x: -9,
+        y: -9,
+        width: 18,
+        height: 18,
+        fill: 'transparent',
+    });
+    note.appendChild(hit);
+
+    const open = (event: Event): void => {
+        event.preventDefault();
+        event.stopPropagation();
+        openNotePopover(note, noteTitle, topic.noteHtml, topic.noteText ?? '');
+    };
+    note.addEventListener('click', open);
+    note.addEventListener('keydown', (event: KeyboardEvent) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+            open(event);
+        }
+    });
 
     // XMind draws a note as three text lines in the topic's text colour.
     const lines = createSvgElement(ownerDocument, 'path');
@@ -2216,7 +2251,7 @@ function appendTopic(
     if (options.selectedTopicId === topic.topic.id) {
         appendTopicSelection(ownerDocument, node, topic);
     }
-    appendTopicMarkers(ownerDocument, node, topic);
+    appendTopicMarkers(ownerDocument, node, topic, options.locale ?? 'en');
     appendTopicImage(ownerDocument, node, topic);
     appendTopicLabels(ownerDocument, node, topic);
 

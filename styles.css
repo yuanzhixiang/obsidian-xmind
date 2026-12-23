@@ -534,3 +534,44 @@
     color: var(--text-error);
     text-align: center;
 }
+
+.xmind-note-popover {
+    position: fixed;
+    z-index: 1000;
+    box-sizing: border-box;
+    width: min(420px, calc(100vw - 16px));
+    overflow-y: auto;
+    padding: 14px 18px 16px;
+    border: 1px solid var(--background-modifier-border, #d0d7de);
+    border-radius: 14px;
+    color: var(--text-normal, #1f2328);
+    background: var(--background-primary, #ffffff);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+    font-size: var(--font-ui-small, 13px);
+    line-height: 1.5;
+}
+
+.xmind-note-popover-title {
+    margin-bottom: 10px;
+    font-size: var(--font-ui-medium, 15px);
+    font-weight: 700;
+}
+
+.xmind-note-popover-body p,
+.xmind-note-popover-body div {
+    margin: 0 0 6px;
+}
+
+.xmind-note-popover-body ul,
+.xmind-note-popover-body ol {
+    margin: 6px 0;
+    padding-left: 22px;
+}
+
+.xmind-note-popover-body li {
+    margin: 4px 0;
+}
+
+.xmind-topic-note {
+    cursor: pointer;
+}
