@@ -1977,11 +1977,14 @@ function appendNoteIcon(
     const open = (event: Event): void => {
         event.preventDefault();
         event.stopPropagation();
+        // The icon is still attached here, so its rectangle is the best anchor;
+        // the click point serves when the icon has no size (hidden or redrawn).
         const box = note.getBoundingClientRect();
+        const mouse = event as Partial<MouseEvent>;
         const point =
-            event instanceof MouseEvent && (event.clientX || event.clientY)
-                ? { x: event.clientX, y: event.clientY }
-                : { x: box.left, y: box.bottom };
+            box.width > 0 && box.left > 0
+                ? { x: box.left, y: box.bottom }
+                : { x: mouse.clientX ?? 0, y: mouse.clientY ?? 0 };
         openNotePopover(
             note,
             point,

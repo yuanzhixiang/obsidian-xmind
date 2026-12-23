@@ -21,6 +21,12 @@ const ALLOWED_TAGS = new Set([
     'h4',
 ]);
 
+function finiteOr(value: number | undefined, fallback: number): number {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0
+        ? value
+        : fallback;
+}
+
 let closeOpenPopover: (() => void) | undefined;
 
 /**
@@ -110,14 +116,35 @@ export function openNotePopover(
     // The click point, not the icon: selecting the topic can redraw the map
     // and detach the icon, whose rectangle would then be empty.
     const view = ownerDocument.defaultView;
-    const viewportWidth = view?.innerWidth ?? 1024;
-    const viewportHeight = view?.innerHeight ?? 768;
-    const width = popover.offsetWidth;
-    const left = Math.max(8, Math.min(point.x - 16, viewportWidth - width - 8));
-    const top = Math.min(point.y + 14, Math.max(8, viewportHeight - 120));
-    popover.style.left = `${left}px`;
-    popover.style.top = `${top}px`;
-    popover.style.maxHeight = `${Math.max(120, viewportHeight - top - 12)}px`;
+    const root = ownerDocument.documentElement;
+    const viewportWidth = finiteOr(
+        view?.innerWidth,
+        finiteOr(root.clientWidth, 1024)
+    );
+    const viewportHeight = finiteOr(
+        view?.innerHeight,
+        finiteOr(root.clientHeight, 768)
+    );
+    // Layout is set inline: a host may apply the stylesheet only after the
+    // popover is in the page (scoped plugin CSS), and `offsetWidth` would then
+    // measure an unstyled, full-width element.
+    const width = Math.min(420, viewportWidth - 16);
+    popover.style.setProperty('position', 'fixed');
+    popover.style.setProperty('box-sizing', 'border-box');
+    popover.style.setProperty('z-index', '1000');
+    popover.style.setProperty('width', `${Math.round(width)}px`);
+    const pointX = finiteOr(point.x, 0);
+    const pointY = finiteOr(point.y, 0);
+    const left = Math.max(8, Math.min(pointX - 16, viewportWidth - width - 8));
+    const top = Math.min(pointY + 14, Math.max(8, viewportHeight - 120));
+    popover.style.setProperty('right', 'auto');
+    popover.style.setProperty('bottom', 'auto');
+    popover.style.setProperty('left', `${Math.round(left)}px`);
+    popover.style.setProperty('top', `${Math.round(top)}px`);
+    popover.style.setProperty(
+        'max-height',
+        `${Math.round(Math.max(120, viewportHeight - top - 12))}px`
+    );
 
     const controller = new AbortController();
     const close = (): void => {
