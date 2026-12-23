@@ -80,6 +80,19 @@ const DEFAULT_ROOT_STROKE = '#62c7ff';
 const DEFAULT_FONT_FAMILY =
     'NeverMind, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 
+/** A theme font such as `NeverMind` may not be installed: always end with a sans-serif stack. */
+function withFontFallback(family: string | undefined): string {
+    if (!family) {
+        return DEFAULT_FONT_FAMILY;
+    }
+
+    return /sans-serif|serif|monospace/i.test(family)
+        ? family
+        : `${family}, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+}
+
+
+
 function isRecord(value: unknown): value is XMindRawRecord {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -209,7 +222,8 @@ function topicThemeKey(depth: number, role: XMindTopicStyleRole): string {
         return 'subTopic';
     }
 
-    return 'level3';
+    // XMind styles every level below the second one with `subTopic`.
+    return 'subTopic';
 }
 
 function topicProperties(topic: XMindTopicNode): XMindRawRecord | undefined {
@@ -465,14 +479,15 @@ function resolveLineObjectStyle(
                     'fo:font-style'
                 )
             ) ?? 'normal',
-        fontFamily:
+        fontFamily: withFontFallback(
             stringValue(
                 propertyValue(
                     ownProperties,
                     themeObjectProperties,
                     'fo:font-family'
                 )
-            ) ?? DEFAULT_FONT_FAMILY,
+            )
+        ),
         shapeClass: stringValue(
             propertyValue(ownProperties, themeObjectProperties, 'shape-class')
         ),
@@ -506,6 +521,13 @@ export function createXMindStyleResolver(
         branchColors:
             colorList.length > 0 ? colorList : [...DEFAULT_BRANCH_COLORS],
     };
+    // Branches only get their own colours when the theme asks for it
+    // (`multi-line-colors`); otherwise the lines take the central topic's colour.
+    const multiLineColors =
+        parseColorList(mapProperties?.['multi-line-colors']).length > 0;
+    const centralLineColor = stringValue(
+        themeProperties(sheet, 'centralTopic')?.['line-color']
+    );
 
     return {
         map,
@@ -580,7 +602,10 @@ export function createXMindStyleResolver(
                             themeTopicProperties,
                             'line-color'
                         )
-                    ) ?? topicBranchColor,
+                    ) ??
+                    (multiLineColors
+                        ? topicBranchColor
+                        : (centralLineColor ?? topicBranchColor)),
                 branchLineWidth,
                 branchLineClass: stringValue(
                     propertyValue(ownProperties, themeTopicProperties, 'line-class')
@@ -612,14 +637,15 @@ export function createXMindStyleResolver(
                             'fo:font-style'
                         )
                     ) ?? 'normal',
-                fontFamily:
+                fontFamily: withFontFallback(
                     stringValue(
                         propertyValue(
                             ownProperties,
                             themeTopicProperties,
                             'fo:font-family'
                         )
-                    ) ?? DEFAULT_FONT_FAMILY,
+                    )
+                ),
                 textAlign:
                     stringValue(
                         propertyValue(

@@ -602,6 +602,14 @@ function normalizeNoteText(value: unknown): string | undefined {
         return undefined;
     }
 
+    // XMind 2020+: `{ plain: { content }, realHTML: { content } }`.
+    if (isRecord(value.plain)) {
+        const plain = normalizeNoteText(value.plain);
+        if (plain) {
+            return plain;
+        }
+    }
+
     const text =
         normalizeString(value.plain) ??
         normalizeString(value.text) ??

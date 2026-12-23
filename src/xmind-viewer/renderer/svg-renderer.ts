@@ -1951,25 +1951,16 @@ function appendNoteIcon(
     title.textContent = topic.noteText ?? '';
     note.appendChild(title);
 
-    const circle = createSvgElement(ownerDocument, 'circle');
-    setAttributes(circle, {
-        cx: 0,
-        cy: 0,
-        r: TOPIC_MARKER_SIZE / 2,
-        fill: '#f2a33a',
-    });
-    note.appendChild(circle);
-
-    const page = createSvgElement(ownerDocument, 'path');
-    setAttributes(page, {
-        d: 'M -3.8 -4.4 H 2 L 4  -2.2 V 4.4 H -3.8 Z M 2 -4.4 V -2.2 H 4 M -2 0 H 2 M -2 2.2 H 1.2',
+    // XMind draws a note as three text lines in the topic's text colour.
+    const lines = createSvgElement(ownerDocument, 'path');
+    setAttributes(lines, {
+        d: 'M -5 -3.6 H 5 M -5 0 H 5 M -5 3.6 H 1',
         fill: 'none',
-        stroke: '#ffffff',
-        'stroke-width': 1.2,
+        stroke: textFill(topic),
+        'stroke-width': 1.5,
         'stroke-linecap': 'round',
-        'stroke-linejoin': 'round',
     });
-    note.appendChild(page);
+    note.appendChild(lines);
     node.appendChild(note);
 }
 

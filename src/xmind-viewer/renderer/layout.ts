@@ -568,8 +568,9 @@ function splitRootChildren(children: DraftTopic[]): {
         return { left: [], right: children };
     }
 
-    // XMind fills the right side first (ceil), then the left side.
-    const rightCount = Math.ceil(children.length / 2);
+    // XMind's clockwise map keeps about a third of the main topics on the
+    // right (4 of 14, 2 of 6 in real files) and puts the rest on the left.
+    const rightCount = Math.max(1, Math.floor(children.length / 3));
     return {
         left: children.slice(rightCount),
         right: children.slice(0, rightCount),
