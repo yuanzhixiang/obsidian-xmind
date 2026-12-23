@@ -9,13 +9,17 @@ import {
     Plugin,
     TFile,
 } from 'obsidian';
-import { Extension, Prec, RangeSetBuilder } from '@codemirror/state';
+import {
+    EditorState,
+    Extension,
+    Prec,
+    RangeSetBuilder,
+    StateField,
+} from '@codemirror/state';
 import {
     Decoration,
     DecorationSet,
     EditorView,
-    ViewPlugin,
-    ViewUpdate,
     WidgetType,
 } from '@codemirror/view';
 import { XMindViewerView } from './x-mind-viewer-view';
@@ -446,25 +450,28 @@ class XMindEmbedComponent extends Component {
 class XMindLivePreviewEmbedWidget extends WidgetType {
     private viewer: XMindRenderAdapter | null = null;
     private isDestroyed = false;
-    private readonly translator: XMindTranslator;
+    // Resolved in toDOM, where the editor's document is known.
+    private translator!: XMindTranslator;
 
     constructor(
         private readonly app: App,
-        private readonly file: TFile,
-        private readonly locale: ReturnType<typeof detectXMindLocale>
+        private readonly file: TFile
     ) {
         super();
-        this.translator = createXMindTranslator(locale);
     }
 
     eq(other: XMindLivePreviewEmbedWidget): boolean {
-        return (
-            other.file.path === this.file.path &&
-            other.translator.locale === this.translator.locale
-        );
+        return other.file.path === this.file.path;
     }
 
     toDOM(view: EditorView): HTMLElement {
+        this.translator = createXMindTranslator(
+            detectXMindLocale(
+                this.app,
+                view.dom.ownerDocument.defaultView,
+                view.dom.ownerDocument
+            )
+        );
         const host = view.dom.ownerDocument.createElement('div');
         host.classList.add(
             'xmind-markdown-embed-host',
@@ -539,102 +546,65 @@ class XMindLivePreviewEmbedWidget extends WidgetType {
     }
 }
 
-class XMindLivePreviewEmbedPlugin {
-    decorations: DecorationSet;
-
-    constructor(
-        private readonly view: EditorView,
-        private readonly app: App
-    ) {
-        this.decorations = this.buildDecorations();
+function buildLivePreviewEmbedDecorations(
+    app: App,
+    state: EditorState
+): DecorationSet {
+    if (!isLivePreview(state)) {
+        return Decoration.none;
     }
 
-    update(update: ViewUpdate): void {
-        if (
-            update.docChanged ||
-            update.viewportChanged ||
-            update.selectionSet
-        ) {
-            this.decorations = this.buildDecorations();
+    const sourcePath = getEditorSourcePath(state) ?? '';
+    const builder = new RangeSetBuilder<Decoration>();
+    const text = state.doc.toString();
+    XMIND_LIVE_PREVIEW_EMBED_PATTERN.lastIndex = 0;
+
+    let match: RegExpExecArray | null;
+    while ((match = XMIND_LIVE_PREVIEW_EMBED_PATTERN.exec(text)) !== null) {
+        const linkText = normalizeEmbedLinkText(match[1]);
+        if (!linkText) {
+            continue;
         }
+
+        const line = state.doc.lineAt(match.index);
+        if (line.text.trim() !== match[0]) {
+            continue;
+        }
+        if (selectionTouchesRange(state, line.from, line.to)) {
+            continue;
+        }
+
+        const file = resolveXMindLinkText(app, linkText, sourcePath);
+        if (!file) {
+            continue;
+        }
+
+        builder.add(
+            line.from,
+            line.to,
+            Decoration.replace({
+                block: true,
+                widget: new XMindLivePreviewEmbedWidget(app, file),
+            })
+        );
     }
 
-    private buildDecorations(): DecorationSet {
-        if (!isLivePreview(this.view)) {
-            return Decoration.none;
-        }
-
-        const sourcePath = getEditorSourcePath(this.view) ?? '';
-
-        const builder = new RangeSetBuilder<Decoration>();
-        for (const range of this.view.visibleRanges) {
-            const text = this.view.state.doc.sliceString(range.from, range.to);
-            XMIND_LIVE_PREVIEW_EMBED_PATTERN.lastIndex = 0;
-
-            let match: RegExpExecArray | null;
-            while (
-                (match = XMIND_LIVE_PREVIEW_EMBED_PATTERN.exec(text)) !== null
-            ) {
-                const linkText = normalizeEmbedLinkText(match[1]);
-                if (!linkText) {
-                    continue;
-                }
-
-                const from = range.from + match.index;
-                const line = this.view.state.doc.lineAt(from);
-                if (line.text.trim() !== match[0]) {
-                    continue;
-                }
-                if (selectionTouchesRange(this.view, line.from, line.to)) {
-                    continue;
-                }
-
-                const file = resolveXMindLinkText(
-                    this.app,
-                    linkText,
-                    sourcePath
-                );
-                if (!file) {
-                    continue;
-                }
-
-                builder.add(
-                    line.from,
-                    line.to,
-                    Decoration.replace({
-                        block: true,
-                        widget: new XMindLivePreviewEmbedWidget(
-                            this.app,
-                            file,
-                            detectXMindLocale(
-                                this.app,
-                                this.view.dom.ownerDocument.defaultView,
-                                this.view.dom.ownerDocument
-                            )
-                        ),
-                    })
-                );
-            }
-        }
-
-        return builder.finish();
-    }
+    return builder.finish();
 }
 
-function isLivePreview(view: EditorView): boolean {
+function isLivePreview(state: EditorState): boolean {
     try {
-        return view.state.field(editorLivePreviewField, false) === true;
+        return state.field(editorLivePreviewField, false) === true;
     } catch {
         return false;
     }
 }
 
-function getEditorSourcePath(view: EditorView): string | null {
+function getEditorSourcePath(state: EditorState): string | null {
     try {
-        const info = view.state.field(
-            editorInfoField,
-            false
-        ) as MarkdownFileInfo | undefined;
+        const info = state.field(editorInfoField, false) as
+            | MarkdownFileInfo
+            | undefined;
         return info?.file?.path ?? null;
     } catch {
         return null;
@@ -642,31 +612,40 @@ function getEditorSourcePath(view: EditorView): string | null {
 }
 
 function selectionTouchesRange(
-    view: EditorView,
+    state: EditorState,
     from: number,
     to: number
 ): boolean {
-    return view.state.selection.ranges.some((range) =>
+    return state.selection.ranges.some((range) =>
         range.empty
             ? range.from >= from && range.from <= to
             : range.from < to && range.to > from
     );
 }
 
-function createLivePreviewEmbedExtension(
-    app: App
-): Extension {
+/**
+ * Replaces `![[file.xmind]]` lines with the viewer in Live Preview.
+ *
+ * Block decorations must come from a state field: CodeMirror throws
+ * "Block decorations may not be specified via plugins" when a view plugin
+ * provides them, which stopped the note from opening at all.
+ */
+function createLivePreviewEmbedExtension(app: App): Extension {
     return Prec.highest(
-        ViewPlugin.fromClass(
-            class extends XMindLivePreviewEmbedPlugin {
-                constructor(view: EditorView) {
-                    super(view, app);
+        StateField.define<DecorationSet>({
+            create: (state) => buildLivePreviewEmbedDecorations(app, state),
+            update: (value, tr) => {
+                if (
+                    tr.docChanged ||
+                    tr.selection !== undefined ||
+                    isLivePreview(tr.startState) !== isLivePreview(tr.state)
+                ) {
+                    return buildLivePreviewEmbedDecorations(app, tr.state);
                 }
+                return value;
             },
-            {
-                decorations: (value) => value.decorations,
-            }
-        )
+            provide: (field) => EditorView.decorations.from(field),
+        })
     );
 }
 

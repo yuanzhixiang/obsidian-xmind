@@ -20,6 +20,8 @@ export interface XMindResolvedTopicStyle {
     branchLineColor: string;
     branchLineWidth: number;
     branchLineDashArray?: string;
+    /** `line-class` of this topic: the shape of the lines to its children. */
+    branchLineClass?: string;
     textFill: string;
     fontSize: number;
     lineHeight: number;
@@ -27,6 +29,7 @@ export interface XMindResolvedTopicStyle {
     fontStyle: string;
     fontFamily: string;
     textAlign: string;
+    textDecoration?: string;
     shapeClass?: string;
 }
 
@@ -77,6 +80,19 @@ const DEFAULT_ROOT_STROKE = '#62c7ff';
 const DEFAULT_FONT_FAMILY =
     'NeverMind, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 
+/** A theme font such as `NeverMind` may not be installed: always end with a sans-serif stack. */
+function withFontFallback(family: string | undefined): string {
+    if (!family) {
+        return DEFAULT_FONT_FAMILY;
+    }
+
+    return /sans-serif|serif|monospace/i.test(family)
+        ? family
+        : `${family}, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+}
+
+
+
 function isRecord(value: unknown): value is XMindRawRecord {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -112,6 +128,30 @@ function propertyValue(
 
     const themeValue = getRecordValue(themeProperties, key);
     return isInherited(themeValue) ? undefined : themeValue;
+}
+
+/**
+ * Layers property records, later ones win. Values that only say "inherited"
+ * never override a value from an earlier layer.
+ */
+function mergeProperties(
+    ...layers: (XMindRawRecord | undefined)[]
+): XMindRawRecord {
+    const merged: XMindRawRecord = {};
+    for (const layer of layers) {
+        if (!layer) {
+            continue;
+        }
+
+        for (const key of Object.keys(layer)) {
+            const value = layer[key];
+            if (!isInherited(value)) {
+                merged[key] = value;
+            }
+        }
+    }
+
+    return merged;
 }
 
 function parseUnit(value: unknown, fallback: number): number {
@@ -182,7 +222,8 @@ function topicThemeKey(depth: number, role: XMindTopicStyleRole): string {
         return 'subTopic';
     }
 
-    return 'level3';
+    // XMind styles every level below the second one with `subTopic`.
+    return 'subTopic';
 }
 
 function topicProperties(topic: XMindTopicNode): XMindRawRecord | undefined {
@@ -241,26 +282,106 @@ function mixWithWhite(color: string, amount: number): string {
     );
 }
 
+function isDarkColor(color: string): boolean {
+    const rgb = hexToRgb(color);
+    if (!rgb) {
+        return false;
+    }
+
+    // Relative luminance, good enough to pick black or white text.
+    const luminance =
+        (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+    return luminance < 0.5;
+}
+
+/** Darkens a colour to HSL lightness 0.2, keeping hue and saturation (XMind's text colour under a branch). */
+function darkenBranchColor(color: string): string | undefined {
+    const rgb = hexToRgb(color);
+    if (!rgb) {
+        return undefined;
+    }
+
+    const r = rgb[0] / 255;
+    const g = rgb[1] / 255;
+    const b = rgb[2] / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    const d = max - min;
+    let h = 0;
+    let sat = 0;
+    if (d > 0) {
+        sat = d / (1 - Math.abs(2 * l - 1));
+        if (max === r) {
+            h = ((g - b) / d) % 6;
+        } else if (max === g) {
+            h = (b - r) / d + 2;
+        } else {
+            h = (r - g) / d + 4;
+        }
+        h *= 60;
+        if (h < 0) {
+            h += 360;
+        }
+    }
+
+    const targetL = 0.2;
+    const c = (1 - Math.abs(2 * targetL - 1)) * sat;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const m = targetL - c / 2;
+    const sector = Math.floor(h / 60) % 6;
+    const parts: Array<[number, number, number]> = [
+        [c, x, 0],
+        [x, c, 0],
+        [0, c, x],
+        [0, x, c],
+        [x, 0, c],
+        [c, 0, x]
+    ];
+    const part = parts[sector] as [number, number, number] | undefined;
+    if (!part) {
+        return undefined;
+    }
+    const hex = (value: number): string => {
+        const digits = Math.round((value + m) * 255).toString(16);
+        return digits.length < 2 ? `0${digits}` : digits;
+    };
+    return `#${hex(part[0])}${hex(part[1])}${hex(part[2])}`;
+}
+
 function resolveFill(
     depth: number,
-    themeFillPattern: unknown,
+    role: XMindTopicStyleRole,
+    fillPattern: unknown,
     fillValue: unknown,
+    forceNoFill: boolean,
     topicBranchColor: string,
     branchLightColor: string
 ): string {
     const fill = stringValue(fillValue);
-    const fillPattern = stringValue(themeFillPattern);
+    const pattern = stringValue(fillPattern);
 
-    if (fill && !(depth === 0 && fillPattern === 'none')) {
+    // A topic or its class (for example `expiredTopic`) asks for no fill.
+    if (forceNoFill && !fill) {
+        return 'none';
+    }
+
+    if (fill && !(depth === 0 && pattern === 'none')) {
         return fill;
     }
 
-    if (depth === 0 && fillPattern === 'none') {
+    if (depth === 0 && pattern === 'none') {
         return 'none';
     }
 
     if (depth === 1) {
         return topicBranchColor;
+    }
+
+    // XMind tints the second level with the branch colour; deeper topics
+    // have no fill unless their own style or class gives one.
+    if (depth >= 3 && role === 'topic') {
+        return 'none';
     }
 
     return branchLightColor;
@@ -269,18 +390,40 @@ function resolveFill(
 function resolveTextFill(
     fill: string,
     textFillValue: unknown,
-    depth: number
+    depth: number,
+    branchColor: string
 ): string {
     const textFill = stringValue(textFillValue);
     if (textFill) {
         return textFill;
     }
 
-    if (depth === 0 || fill === 'none') {
+    if (depth === 0) {
         return '#111827';
     }
 
+    if (fill === 'none') {
+        return depth >= 2
+            ? (darkenBranchColor(branchColor) ?? '#111827')
+            : '#111827';
+    }
+
+    // Text on a dark fill (for example `importantTopic`) is white.
+    if (isDarkColor(fill)) {
+        return '#ffffff';
+    }
+
+    // Below the first level XMind tints the text with a dark shade of the branch colour.
+    if (depth >= 2) {
+        return darkenBranchColor(branchColor) ?? DEFAULT_TEXT_FILL;
+    }
+
     return DEFAULT_TEXT_FILL;
+}
+
+function resolveTextDecoration(value: unknown): string | undefined {
+    const decoration = stringValue(value);
+    return decoration && decoration !== 'none' ? decoration : undefined;
 }
 
 function resolveStrokeDashArray(linePattern: unknown): string | undefined {
@@ -336,14 +479,15 @@ function resolveLineObjectStyle(
                     'fo:font-style'
                 )
             ) ?? 'normal',
-        fontFamily:
+        fontFamily: withFontFallback(
             stringValue(
                 propertyValue(
                     ownProperties,
                     themeObjectProperties,
                     'fo:font-family'
                 )
-            ) ?? DEFAULT_FONT_FAMILY,
+            )
+        ),
         shapeClass: stringValue(
             propertyValue(ownProperties, themeObjectProperties, 'shape-class')
         ),
@@ -377,6 +521,13 @@ export function createXMindStyleResolver(
         branchColors:
             colorList.length > 0 ? colorList : [...DEFAULT_BRANCH_COLORS],
     };
+    // Branches only get their own colours when the theme asks for it
+    // (`multi-line-colors`); otherwise the lines take the central topic's colour.
+    const multiLineColors =
+        parseColorList(mapProperties?.['multi-line-colors']).length > 0;
+    const centralLineColor = stringValue(
+        themeProperties(sheet, 'centralTopic')?.['line-color']
+    );
 
     return {
         map,
@@ -386,17 +537,29 @@ export function createXMindStyleResolver(
             branchIndex: number,
             role: XMindTopicStyleRole = 'topic'
         ): XMindResolvedTopicStyle {
-            const themeTopicProperties = themeProperties(
-                sheet,
-                topicThemeKey(depth, role)
-            );
+            // Priority: own style > class (`importantTopic`, ...) > level theme.
+            const classProperties =
+                topic.className && topic.className !== 'topic'
+                    ? themeProperties(sheet, topic.className)
+                    : undefined;
             const ownProperties = topicProperties(topic);
+            const themeTopicProperties = mergeProperties(
+                themeProperties(sheet, topicThemeKey(depth, role)),
+                classProperties
+            );
             const topicBranchColor = branchColor(map, branchIndex);
             const branchLightColor = mixWithWhite(topicBranchColor, 0.82);
+            const forceNoFill =
+                stringValue(getRecordValue(ownProperties, 'fill-pattern')) ===
+                    'none' ||
+                stringValue(getRecordValue(classProperties, 'fill-pattern')) ===
+                    'none';
             const fill = resolveFill(
                 depth,
+                role,
                 propertyValue(ownProperties, themeTopicProperties, 'fill-pattern'),
                 propertyValue(ownProperties, themeTopicProperties, 'svg:fill'),
+                forceNoFill,
                 topicBranchColor,
                 branchLightColor
             );
@@ -439,15 +602,22 @@ export function createXMindStyleResolver(
                             themeTopicProperties,
                             'line-color'
                         )
-                    ) ?? topicBranchColor,
+                    ) ??
+                    (multiLineColors
+                        ? topicBranchColor
+                        : (centralLineColor ?? topicBranchColor)),
                 branchLineWidth,
+                branchLineClass: stringValue(
+                    propertyValue(ownProperties, themeTopicProperties, 'line-class')
+                ),
                 branchLineDashArray: resolveStrokeDashArray(
                     propertyValue(ownProperties, themeTopicProperties, 'line-pattern')
                 ),
                 textFill: resolveTextFill(
                     fill,
                     propertyValue(ownProperties, themeTopicProperties, 'fo:color'),
-                    depth
+                    depth,
+                    topicBranchColor
                 ),
                 fontSize,
                 lineHeight: Math.max(18, fontSize * 1.32),
@@ -467,14 +637,15 @@ export function createXMindStyleResolver(
                             'fo:font-style'
                         )
                     ) ?? 'normal',
-                fontFamily:
+                fontFamily: withFontFallback(
                     stringValue(
                         propertyValue(
                             ownProperties,
                             themeTopicProperties,
                             'fo:font-family'
                         )
-                    ) ?? DEFAULT_FONT_FAMILY,
+                    )
+                ),
                 textAlign:
                     stringValue(
                         propertyValue(
@@ -483,6 +654,13 @@ export function createXMindStyleResolver(
                             'fo:text-align'
                         )
                     ) ?? 'center',
+                textDecoration: resolveTextDecoration(
+                    propertyValue(
+                        ownProperties,
+                        themeTopicProperties,
+                        'fo:text-decoration'
+                    )
+                ),
                 shapeClass: stringValue(
                     propertyValue(
                         ownProperties,

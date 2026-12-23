@@ -68,6 +68,8 @@ export interface XMindTopicNode {
     labelTexts: string[];
     notes?: unknown;
     noteText?: string;
+    /** Rich text of the note (`realHTML`), when the file has one. */
+    noteHtml?: string;
     image?: XMindTopicImage;
     numbering?: unknown;
     numberingText?: string;
@@ -467,10 +469,11 @@ function directXmlText(element: Element, localName: string): string | undefined 
 }
 
 function xmlTopicRecord(element: Element, fallbackTitle: string): UnknownRecord {
+    // A topic without a title (for example an image-only topic) stays
+    // untitled. `fallbackTitle` is only an identifier, never display text.
     const title =
-        directXmlText(element, 'title') ??
-        xmlAttribute(element, 'title') ??
-        fallbackTitle;
+        directXmlText(element, 'title') ?? xmlAttribute(element, 'title');
+    const topicId = xmlAttribute(element, 'id') ?? fallbackTitle;
     const childrenElement = directXmlChild(element, 'children');
     const children: UnknownRecord = {};
 
@@ -482,7 +485,7 @@ function xmlTopicRecord(element: Element, fallbackTitle: string): UnknownRecord 
             const childType = xmlAttribute(topicsElement, 'type') ?? 'attached';
             const topics = directXmlChildren(topicsElement, 'topic').map(
                 (topic, index) =>
-                    xmlTopicRecord(topic, `${title}-${childType}-${index + 1}`)
+                    xmlTopicRecord(topic, `${topicId}-${childType}-${index + 1}`)
             );
             if (topics.length > 0) {
                 children[childType] = topics;
@@ -505,10 +508,13 @@ function xmlTopicRecord(element: Element, fallbackTitle: string): UnknownRecord 
               .filter((label): label is string => Boolean(label))
         : [];
     const notesElement = directXmlChild(element, 'notes');
-    const imageElement = directXmlChild(element, 'image');
+    // XMind 8 writes `<xhtml:img xhtml:src="xap:attachments/..."/>`, newer
+    // XML variants use `<image>`.
+    const imageElement =
+        directXmlChild(element, 'image') ?? directXmlChild(element, 'img');
 
     return {
-        id: xmlAttribute(element, 'id') ?? fallbackTitle,
+        id: topicId,
         title,
         branch: xmlAttribute(element, 'branch'),
         markerRefs,
@@ -598,6 +604,14 @@ function normalizeNoteText(value: unknown): string | undefined {
         return undefined;
     }
 
+    // XMind 2020+: `{ plain: { content }, realHTML: { content } }`.
+    if (isRecord(value.plain)) {
+        const plain = normalizeNoteText(value.plain);
+        if (plain) {
+            return plain;
+        }
+    }
+
     const text =
         normalizeString(value.plain) ??
         normalizeString(value.text) ??
@@ -616,6 +630,14 @@ function normalizeNoteText(value: unknown): string | undefined {
     }
 
     return undefined;
+}
+
+function normalizeNoteHtml(value: unknown): string | undefined {
+    if (!isRecord(value) || !isRecord(value.realHTML)) {
+        return undefined;
+    }
+
+    return normalizeString(value.realHTML.content);
 }
 
 function normalizeNumberingText(value: unknown): string | undefined {
@@ -877,6 +899,7 @@ function parseTopic(
             labels: [],
             labelTexts: [],
             noteText: undefined,
+            noteHtml: undefined,
             numberingText: undefined,
             taskInfo: undefined,
             attachments: [],
@@ -893,9 +916,15 @@ function parseTopic(
     }
 
     const id = normalizeText(topic.id, fallbackTitle);
-    const title = normalizeText(topic.title, fallbackTitle);
-    const childrenByType = readTopicChildrenByType(topic, title, resources);
-    const markerRefs = normalizeArray(topic.markerRefs);
+    // An untitled topic (for example an image-only topic) stays untitled;
+    // `fallbackTitle` is only used to build identifiers.
+    const title = normalizeText(topic.title, '');
+    const childrenByType = readTopicChildrenByType(topic, id, resources);
+    // `markerRefs` is the XMind 8 spelling, `markers` the newer one.
+    const markerRefs = [
+        ...normalizeArray(topic.markerRefs),
+        ...normalizeArray(topic.markers),
+    ];
     const labels = normalizeArray(topic.labels);
     const attachments = normalizeAttachments(topic);
 
@@ -916,6 +945,7 @@ function parseTopic(
         labelTexts: normalizeLabelTexts(labels),
         notes: topic.notes,
         noteText: normalizeNoteText(topic.notes),
+        noteHtml: normalizeNoteHtml(topic.notes),
         image: normalizeImage(topic.image, resources),
         numbering: topic.numbering,
         numberingText: normalizeNumberingText(topic.numbering),
