@@ -368,8 +368,13 @@ function createDraft(
     );
     const imageSize = resolveImageSize(topic, maxTextWidth);
     const imageBlockHeight = imageSize ? imageSize.height + IMAGE_GAP : 0;
-    const lines = wrapText(topic.title, maxTextWidth, style.fontSize, locale);
+    // An untitled topic that shows an image draws no placeholder text.
+    const lines =
+        topic.title || !imageSize
+            ? wrapText(topic.title, maxTextWidth, style.fontSize, locale)
+            : [];
     const textWidth = Math.max(
+        0,
         ...lines.map((line) => measureText(line, style.fontSize))
     );
     const width =
@@ -475,10 +480,11 @@ function splitRootChildren(children: DraftTopic[]): {
         return { left: [], right: children };
     }
 
-    const leftCount = Math.floor(children.length / 2);
+    // XMind fills the right side first (ceil), then the left side.
+    const rightCount = Math.ceil(children.length / 2);
     return {
-        left: children.slice(0, leftCount),
-        right: children.slice(leftCount),
+        left: children.slice(rightCount),
+        right: children.slice(0, rightCount),
     };
 }
 
@@ -883,23 +889,31 @@ function placeSplitRootChildren(
 ): void {
     const { left, right } = splitRootChildren(rootDraft.children);
 
+    // XMind runs clockwise: it starts at the top right, goes down the right
+    // side, then continues at the bottom left and goes up the left side. The
+    // left branches are therefore stacked bottom to top.
     for (const [direction, children] of [
-        [-1, left],
         [1, right],
+        [-1, left],
     ] as const) {
         const totalHeight =
             children.reduce((sum, child) => sum + child.subtreeHeight, 0) +
             Math.max(0, children.length - 1) * ROOT_BRANCH_GAP;
+        const topToBottom = direction === 1 ? children : [...children].reverse();
+        const placed: MindMapLayoutTopic[] = [];
         let nextY = -totalHeight / 2;
 
-        for (const child of children) {
+        for (const child of topToBottom) {
             const childY = nextY + child.subtreeHeight / 2;
             const childX =
                 direction *
                 (rootDraft.width / 2 + ROOT_BRANCH_GAP + child.width / 2);
-            root.children.push(placeDraft(child, childX, childY, 1, direction));
+            placed.push(placeDraft(child, childX, childY, 1, direction));
             nextY += child.subtreeHeight + ROOT_BRANCH_GAP;
         }
+
+        // Keep the logical (document) order in `root.children`.
+        root.children.push(...(direction === 1 ? placed : placed.reverse()));
     }
 }
 
