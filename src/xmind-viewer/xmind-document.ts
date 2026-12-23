@@ -467,10 +467,11 @@ function directXmlText(element: Element, localName: string): string | undefined 
 }
 
 function xmlTopicRecord(element: Element, fallbackTitle: string): UnknownRecord {
+    // A topic without a title (for example an image-only topic) stays
+    // untitled. `fallbackTitle` is only an identifier, never display text.
     const title =
-        directXmlText(element, 'title') ??
-        xmlAttribute(element, 'title') ??
-        fallbackTitle;
+        directXmlText(element, 'title') ?? xmlAttribute(element, 'title');
+    const topicId = xmlAttribute(element, 'id') ?? fallbackTitle;
     const childrenElement = directXmlChild(element, 'children');
     const children: UnknownRecord = {};
 
@@ -482,7 +483,7 @@ function xmlTopicRecord(element: Element, fallbackTitle: string): UnknownRecord 
             const childType = xmlAttribute(topicsElement, 'type') ?? 'attached';
             const topics = directXmlChildren(topicsElement, 'topic').map(
                 (topic, index) =>
-                    xmlTopicRecord(topic, `${title}-${childType}-${index + 1}`)
+                    xmlTopicRecord(topic, `${topicId}-${childType}-${index + 1}`)
             );
             if (topics.length > 0) {
                 children[childType] = topics;
@@ -505,10 +506,13 @@ function xmlTopicRecord(element: Element, fallbackTitle: string): UnknownRecord 
               .filter((label): label is string => Boolean(label))
         : [];
     const notesElement = directXmlChild(element, 'notes');
-    const imageElement = directXmlChild(element, 'image');
+    // XMind 8 writes `<xhtml:img xhtml:src="xap:attachments/..."/>`, newer
+    // XML variants use `<image>`.
+    const imageElement =
+        directXmlChild(element, 'image') ?? directXmlChild(element, 'img');
 
     return {
-        id: xmlAttribute(element, 'id') ?? fallbackTitle,
+        id: topicId,
         title,
         branch: xmlAttribute(element, 'branch'),
         markerRefs,
@@ -893,8 +897,10 @@ function parseTopic(
     }
 
     const id = normalizeText(topic.id, fallbackTitle);
-    const title = normalizeText(topic.title, fallbackTitle);
-    const childrenByType = readTopicChildrenByType(topic, title, resources);
+    // An untitled topic (for example an image-only topic) stays untitled;
+    // `fallbackTitle` is only used to build identifiers.
+    const title = normalizeText(topic.title, '');
+    const childrenByType = readTopicChildrenByType(topic, id, resources);
     const markerRefs = normalizeArray(topic.markerRefs);
     const labels = normalizeArray(topic.labels);
     const attachments = normalizeAttachments(topic);
