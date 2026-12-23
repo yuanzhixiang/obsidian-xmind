@@ -160,7 +160,8 @@ const RIGHT_SIDE_ROOT_STRUCTURES = new Set([
 const FOLDED_TOPIC_BRANCH = 'folded';
 const MIN_NODE_WIDTH = 104;
 const ROOT_MIN_NODE_WIDTH = 220;
-const MAX_NODE_WIDTH = 260;
+const MAX_NODE_WIDTH = 400;
+const ROOT_MAX_NODE_WIDTH = 480;
 const HORIZONTAL_PADDING = 18;
 const VERTICAL_PADDING = 8;
 const ROOT_HORIZONTAL_PADDING = 26;
@@ -444,7 +445,7 @@ function createDraft(
             : undefined;
     const maxTextWidth = Math.max(
         8,
-        (customWidth ?? MAX_NODE_WIDTH) -
+        (customWidth ?? (isRoot ? ROOT_MAX_NODE_WIDTH : MAX_NODE_WIDTH)) -
             horizontalPadding * 2 -
             leftIconWidth -
             rightIconWidth

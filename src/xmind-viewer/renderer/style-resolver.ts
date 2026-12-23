@@ -20,6 +20,8 @@ export interface XMindResolvedTopicStyle {
     branchLineColor: string;
     branchLineWidth: number;
     branchLineDashArray?: string;
+    /** `line-class` of this topic: the shape of the lines to its children. */
+    branchLineClass?: string;
     textFill: string;
     fontSize: number;
     lineHeight: number;
@@ -580,6 +582,9 @@ export function createXMindStyleResolver(
                         )
                     ) ?? topicBranchColor,
                 branchLineWidth,
+                branchLineClass: stringValue(
+                    propertyValue(ownProperties, themeTopicProperties, 'line-class')
+                ),
                 branchLineDashArray: resolveStrokeDashArray(
                     propertyValue(ownProperties, themeTopicProperties, 'line-pattern')
                 ),

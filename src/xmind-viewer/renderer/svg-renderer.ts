@@ -167,6 +167,32 @@ function setOptionalLineAttributes(
     }
 }
 
+/** XMind's `roundedElbow` branch: horizontal, a vertical run with rounded corners, horizontal. */
+function roundedElbowPath(
+    startX: number,
+    startY: number,
+    endX: number,
+    endY: number,
+    direction: number
+): string {
+    const dy = endY - startY;
+    if (Math.abs(dy) < 1) {
+        return `M ${startX} ${startY} L ${endX} ${endY}`;
+    }
+
+    const midX = startX + (endX - startX) / 2;
+    const radius = Math.min(10, Math.abs(dy) / 2, Math.abs(endX - startX) / 2);
+    const sign = dy > 0 ? 1 : -1;
+    return [
+        `M ${startX} ${startY}`,
+        `H ${midX - direction * radius}`,
+        `Q ${midX} ${startY} ${midX} ${startY + sign * radius}`,
+        `V ${endY - sign * radius}`,
+        `Q ${midX} ${endY} ${midX + direction * radius} ${endY}`,
+        `H ${endX}`,
+    ].join(' ');
+}
+
 function pathBetween(
     parent: MindMapLayoutTopic,
     child: MindMapLayoutTopic
@@ -176,6 +202,10 @@ function pathBetween(
     const startY = parent.y;
     const endX = child.x - direction * (child.width / 2);
     const endY = child.y;
+    if (/elbow/i.test(parent.resolvedStyle.branchLineClass ?? '')) {
+        return roundedElbowPath(startX, startY, endX, endY, direction);
+    }
+
     const controlGap = Math.max(44, Math.abs(endX - startX) * 0.46);
     const controlX1 = startX + direction * controlGap;
     const controlX2 = endX - direction * controlGap;
@@ -1271,10 +1301,24 @@ function appendTopicShape(
     );
 }
 
+/** XMind's priority 1..9 colours: red, orange, yellow, green, blue, purple, grey... */
+const PRIORITY_COLORS: ReadonlyArray<string> = [
+    '#e5484d',
+    '#f08a24',
+    '#e5b800',
+    '#2f9e6f',
+    '#3b82f6',
+    '#8b5cf6',
+    '#8c959f',
+    '#6b7280',
+    '#4b5563',
+];
+
 function markerColor(markerId: string, topic: MindMapLayoutTopic): string {
     const normalized = markerId.toLowerCase();
-    if (normalized.includes('priority')) {
-        return '#ff5b68';
+    const priority = /priority[-_]?([0-9]+)/.exec(normalized);
+    if (priority) {
+        return PRIORITY_COLORS[Number(priority[1]) - 1] ?? '#8c959f';
     }
 
     if (normalized.includes('task') || normalized.includes('progress')) {
