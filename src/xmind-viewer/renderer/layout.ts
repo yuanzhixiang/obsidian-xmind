@@ -368,8 +368,13 @@ function createDraft(
     );
     const imageSize = resolveImageSize(topic, maxTextWidth);
     const imageBlockHeight = imageSize ? imageSize.height + IMAGE_GAP : 0;
-    const lines = wrapText(topic.title, maxTextWidth, style.fontSize, locale);
+    // An untitled topic that shows an image draws no placeholder text.
+    const lines =
+        topic.title || !imageSize
+            ? wrapText(topic.title, maxTextWidth, style.fontSize, locale)
+            : [];
     const textWidth = Math.max(
+        0,
         ...lines.map((line) => measureText(line, style.fontSize))
     );
     const width =
