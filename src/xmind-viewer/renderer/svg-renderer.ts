@@ -1977,7 +1977,18 @@ function appendNoteIcon(
     const open = (event: Event): void => {
         event.preventDefault();
         event.stopPropagation();
-        openNotePopover(note, noteTitle, topic.noteHtml, topic.noteText ?? '');
+        const box = note.getBoundingClientRect();
+        const point =
+            event instanceof MouseEvent && (event.clientX || event.clientY)
+                ? { x: event.clientX, y: event.clientY }
+                : { x: box.left, y: box.bottom };
+        openNotePopover(
+            note,
+            point,
+            noteTitle,
+            topic.noteHtml,
+            topic.noteText ?? ''
+        );
     };
     note.addEventListener('click', open);
     note.addEventListener('keydown', (event: KeyboardEvent) => {

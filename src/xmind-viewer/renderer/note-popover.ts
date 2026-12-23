@@ -82,6 +82,7 @@ function fillContent(
 /** Opens the note of a topic in a popover under `anchor`; one popover at a time. */
 export function openNotePopover(
     anchor: Element,
+    point: { x: number; y: number },
     title: string,
     noteHtml: string | undefined,
     noteText: string
@@ -106,13 +107,14 @@ export function openNotePopover(
 
     ownerDocument.body.appendChild(popover);
 
-    const rect = anchor.getBoundingClientRect();
+    // The click point, not the icon: selecting the topic can redraw the map
+    // and detach the icon, whose rectangle would then be empty.
     const view = ownerDocument.defaultView;
     const viewportWidth = view?.innerWidth ?? 1024;
     const viewportHeight = view?.innerHeight ?? 768;
     const width = popover.offsetWidth;
-    const left = Math.max(8, Math.min(rect.left - 16, viewportWidth - width - 8));
-    const top = Math.min(rect.bottom + 10, Math.max(8, viewportHeight - 120));
+    const left = Math.max(8, Math.min(point.x - 16, viewportWidth - width - 8));
+    const top = Math.min(point.y + 14, Math.max(8, viewportHeight - 120));
     popover.style.left = `${left}px`;
     popover.style.top = `${top}px`;
     popover.style.maxHeight = `${Math.max(120, viewportHeight - top - 12)}px`;
@@ -129,7 +131,13 @@ export function openNotePopover(
         'pointerdown',
         (event: Event) => {
             const target = event.target as Node | null;
-            if (target && (popover.contains(target) || anchor.contains(target))) {
+            if (
+                target &&
+                (popover.contains(target) ||
+                    anchor.contains(target) ||
+                    (target instanceof Element &&
+                        target.closest('.xmind-topic-note')))
+            ) {
                 return;
             }
             close();
