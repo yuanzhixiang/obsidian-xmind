@@ -10,10 +10,23 @@ import {
     XMindTopicStyleRole,
 } from './style-resolver';
 
+/** A run of a text line that has its own style (XMind `attributedTitle` span). */
+export interface MindMapTextSegment {
+    text: string;
+    color?: string;
+    textDecoration?: string;
+    fontWeight?: string;
+    fontStyle?: string;
+    fontFamily?: string;
+    fontSize?: string;
+}
+
 export interface MindMapTextLine {
     text: string;
     x: number;
     y: number;
+    /** Only set when the topic has styled spans; the texts add up to `text`. */
+    segments?: MindMapTextSegment[];
 }
 
 export interface MindMapLabelLine {
@@ -593,11 +606,114 @@ function createTextLines(draft: DraftTopic): MindMapTextLine[] {
               ? areaRight
               : (areaLeft + areaRight) / 2;
 
-    return draft.lines.map((text, index) => ({
-        text,
-        x,
-        y: firstY + index * lineHeight,
-    }));
+    const segmentsByLine = createLineSegments(
+        draft.topic.attributedTitle,
+        draft.lines
+    );
+
+    return draft.lines.map((text, index) => {
+        const line: MindMapTextLine = {
+            text,
+            x,
+            y: firstY + index * lineHeight,
+        };
+        const segments = segmentsByLine[index];
+        if (segments) {
+            line.segments = segments;
+        }
+        return line;
+    });
+}
+
+function spanString(span: Record<string, unknown>, key: string): string | undefined {
+    const value = span[key];
+    return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+/** `#RRGGBBAA` is written by XMind; SVG fill wants `#RRGGBB`. */
+function spanColor(value: string | undefined): string | undefined {
+    if (value && /^#[0-9a-fA-F]{8}$/.test(value)) {
+        return value.slice(0, 7);
+    }
+    return value;
+}
+
+/**
+ * Maps the styled spans of `attributedTitle` onto the wrapped lines. Returns
+ * an empty array when no span carries a style or the spans do not match the
+ * wrapped text, so the plain line is drawn instead.
+ */
+function createLineSegments(
+    attributedTitle: unknown[] | undefined,
+    lines: string[]
+): Array<MindMapTextSegment[] | undefined> {
+    if (!attributedTitle || attributedTitle.length === 0) {
+        return [];
+    }
+
+    const chars: MindMapTextSegment[] = [];
+    let fullText = '';
+    let styled = false;
+    for (const raw of attributedTitle) {
+        if (typeof raw !== 'object' || raw === null) {
+            continue;
+        }
+        const span = raw as Record<string, unknown>;
+        const text = typeof span.text === 'string' ? span.text : '';
+        const style: MindMapTextSegment = { text: '' };
+        const color = spanColor(spanString(span, 'fo:color'));
+        const decoration = spanString(span, 'fo:text-decoration');
+        const weight = spanString(span, 'fo:font-weight');
+        const fontStyle = spanString(span, 'fo:font-style');
+        const family = spanString(span, 'fo:font-family');
+        const size = spanString(span, 'fo:font-size');
+        if (color) {style.color = color;}
+        if (decoration) {style.textDecoration = decoration;}
+        if (weight) {style.fontWeight = weight;}
+        if (fontStyle) {style.fontStyle = fontStyle;}
+        if (family) {style.fontFamily = family;}
+        if (size) {style.fontSize = size;}
+        styled = styled || Object.keys(style).length > 1;
+        const length = Array.from(text).length;
+        for (let index = 0; index < length; index += 1) {
+            chars.push(style);
+        }
+        fullText += text;
+    }
+    if (!styled) {
+        return [];
+    }
+
+    // Wrapping drops the blanks it breaks at, so find each line in the text.
+    const result: Array<MindMapTextSegment[] | undefined> = [];
+    let cursor = 0;
+    for (const line of lines) {
+        const start = fullText.indexOf(line, cursor);
+        if (start < 0) {
+            return [];
+        }
+        const segments: MindMapTextSegment[] = [];
+        let current: MindMapTextSegment | undefined;
+        let currentStyle: MindMapTextSegment | undefined;
+        const lineChars = Array.from(line);
+        const textChars = Array.from(fullText.slice(0, start)).length;
+        lineChars.forEach((char, index) => {
+            const style = chars[textChars + index] as MindMapTextSegment | undefined;
+            if (!style) {
+                return;
+            }
+            if (current && currentStyle === style) {
+                current.text += char;
+                return;
+            }
+            current = { ...style, text: char };
+            currentStyle = style;
+            segments.push(current);
+        });
+        result.push(segments);
+        cursor = start + line.length;
+    }
+    return result;
 }
 
 function createInlineIcons(draft: DraftTopic): MindMapInlineIcons {

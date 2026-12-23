@@ -1555,6 +1555,22 @@ function appendMarkerText(
  * Draws one XMind marker. Flags, task progress and the common symbols have
  * their own glyph; other markers show a coloured circle with a short label.
  */
+/** Simple symbol markers: id pattern, circle colour, glyph. First match wins. */
+const SYMBOL_MARKERS: ReadonlyArray<readonly [RegExp, string, string]> = [
+    [/(^|[-_])(right|check|tick)$/, '#2f9e6f', '\u2713'],
+    [/(^|[-_])(wrong|cross)$/, '#e5484d', '\u2715'],
+    [/(^|[-_])dislike$/, '#e5484d', '\u2212'],
+    [/(^|[-_])like$/, '#2f9e6f', '+'],
+    [/(^|[-_])(star|stars)$/, '#f5a623', '\u2605'],
+    [/smiley|smile|happy/, '#f5a623', '\u263a'],
+    [/(^|[-_])(sad|angry)/, '#e5484d', '\u2639'],
+    [/(^|[-_])arrow/, '#3b82f6', '\u2192'],
+    [/(^|[-_])(light|idea|bulb)/, '#f5a623', '!'],
+    [/(^|[-_])(info|information)$/, '#3b82f6', 'i'],
+    [/(^|[-_])(plus|add)$/, '#2f9e6f', '+'],
+    [/(^|[-_])(minus|remove)$/, '#e5484d', '\u2212'],
+];
+
 function appendMarkerIcon(
     ownerDocument: Document,
     marker: SVGGElement,
@@ -1617,6 +1633,13 @@ function appendMarkerIcon(
     if (normalized === 'symbol-question') {
         appendMarkerCircle(ownerDocument, marker, '#3b82f6');
         appendMarkerText(ownerDocument, marker, '?');
+        return;
+    }
+
+    const symbol = SYMBOL_MARKERS.find(([pattern]) => pattern.test(normalized));
+    if (symbol) {
+        appendMarkerCircle(ownerDocument, marker, symbol[1]);
+        appendMarkerText(ownerDocument, marker, symbol[2]);
         return;
     }
 
@@ -2181,7 +2204,31 @@ function appendTopic(
             x: line.x,
             y: line.y,
         });
-        tspan.textContent = line.text;
+        if (line.segments && line.segments.length > 0) {
+            for (const segment of line.segments) {
+                const part = createSvgElement(ownerDocument, 'tspan');
+                part.textContent = segment.text;
+                if (segment.color) {part.setAttribute('fill', segment.color);}
+                if (segment.textDecoration) {
+                    part.setAttribute('text-decoration', segment.textDecoration);
+                }
+                if (segment.fontWeight) {
+                    part.setAttribute('font-weight', segment.fontWeight);
+                }
+                if (segment.fontStyle) {
+                    part.setAttribute('font-style', segment.fontStyle);
+                }
+                if (segment.fontFamily) {
+                    part.setAttribute('font-family', segment.fontFamily);
+                }
+                if (segment.fontSize) {
+                    part.setAttribute('font-size', segment.fontSize);
+                }
+                tspan.appendChild(part);
+            }
+        } else {
+            tspan.textContent = line.text;
+        }
         text.appendChild(tspan);
     }
 

@@ -278,6 +278,61 @@ function isDarkColor(color: string): boolean {
     return luminance < 0.5;
 }
 
+/** Darkens a colour to HSL lightness 0.2, keeping hue and saturation (XMind's text colour under a branch). */
+function darkenBranchColor(color: string): string | undefined {
+    const rgb = hexToRgb(color);
+    if (!rgb) {
+        return undefined;
+    }
+
+    const r = rgb[0] / 255;
+    const g = rgb[1] / 255;
+    const b = rgb[2] / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    const d = max - min;
+    let h = 0;
+    let sat = 0;
+    if (d > 0) {
+        sat = d / (1 - Math.abs(2 * l - 1));
+        if (max === r) {
+            h = ((g - b) / d) % 6;
+        } else if (max === g) {
+            h = (b - r) / d + 2;
+        } else {
+            h = (r - g) / d + 4;
+        }
+        h *= 60;
+        if (h < 0) {
+            h += 360;
+        }
+    }
+
+    const targetL = 0.2;
+    const c = (1 - Math.abs(2 * targetL - 1)) * sat;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const m = targetL - c / 2;
+    const sector = Math.floor(h / 60) % 6;
+    const parts: Array<[number, number, number]> = [
+        [c, x, 0],
+        [x, c, 0],
+        [0, c, x],
+        [0, x, c],
+        [x, 0, c],
+        [c, 0, x]
+    ];
+    const part = parts[sector] as [number, number, number] | undefined;
+    if (!part) {
+        return undefined;
+    }
+    const hex = (value: number): string => {
+        const digits = Math.round((value + m) * 255).toString(16);
+        return digits.length < 2 ? `0${digits}` : digits;
+    };
+    return `#${hex(part[0])}${hex(part[1])}${hex(part[2])}`;
+}
+
 function resolveFill(
     depth: number,
     role: XMindTopicStyleRole,
@@ -319,20 +374,32 @@ function resolveFill(
 function resolveTextFill(
     fill: string,
     textFillValue: unknown,
-    depth: number
+    depth: number,
+    branchColor: string
 ): string {
     const textFill = stringValue(textFillValue);
     if (textFill) {
         return textFill;
     }
 
-    if (depth === 0 || fill === 'none') {
+    if (depth === 0) {
         return '#111827';
+    }
+
+    if (fill === 'none') {
+        return depth >= 2
+            ? (darkenBranchColor(branchColor) ?? '#111827')
+            : '#111827';
     }
 
     // Text on a dark fill (for example `importantTopic`) is white.
     if (isDarkColor(fill)) {
         return '#ffffff';
+    }
+
+    // Below the first level XMind tints the text with a dark shade of the branch colour.
+    if (depth >= 2) {
+        return darkenBranchColor(branchColor) ?? DEFAULT_TEXT_FILL;
     }
 
     return DEFAULT_TEXT_FILL;
@@ -519,7 +586,8 @@ export function createXMindStyleResolver(
                 textFill: resolveTextFill(
                     fill,
                     propertyValue(ownProperties, themeTopicProperties, 'fo:color'),
-                    depth
+                    depth,
+                    topicBranchColor
                 ),
                 fontSize,
                 lineHeight: Math.max(18, fontSize * 1.32),
