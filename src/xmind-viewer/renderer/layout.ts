@@ -31,6 +31,17 @@ export interface MindMapImageLayout {
     height: number;
 }
 
+/**
+ * Where the icons that sit in the text line are drawn, relative to the topic
+ * centre. Markers go in front of the text, link, note and other icons at the
+ * end, as in XMind.
+ */
+export interface MindMapInlineIcons {
+    leftX: number;
+    rightX: number;
+    y: number;
+}
+
 export type MindMapToggleControlKind = 'count' | 'ellipsis' | 'collapse';
 export type MindMapLayoutTopicRole = 'topic' | 'floatingTopic' | 'calloutTopic';
 
@@ -62,6 +73,7 @@ export interface MindMapLayoutTopic {
     audioText?: string;
     hasLink: boolean;
     noteText?: string;
+    inlineIcons: MindMapInlineIcons;
     labels: MindMapLabelLine[];
     image?: MindMapImageLayout;
     lines: MindMapTextLine[];
@@ -114,6 +126,10 @@ interface DraftTopic {
     extraIconCount: number;
     hasLink: boolean;
     noteText?: string;
+    leftIconWidth: number;
+    rightIconWidth: number;
+    horizontalPadding: number;
+    textWidth: number;
     labelTexts: string[];
     labelWidths: number[];
     imageDataUrl?: string;
@@ -155,6 +171,17 @@ const MIN_TASK_WIDTH = 34;
 const IMAGE_DEFAULT_WIDTH = 120;
 const IMAGE_DEFAULT_HEIGHT = 80;
 const IMAGE_GAP = 8;
+const INLINE_ICON_SLOT = 16;
+const INLINE_ICON_GAP = 4;
+const INLINE_ICON_TEXT_GAP = 6;
+
+function inlineIconsWidth(count: number): number {
+    return count > 0
+        ? count * INLINE_ICON_SLOT +
+              (count - 1) * INLINE_ICON_GAP +
+              INLINE_ICON_TEXT_GAP
+        : 0;
+}
 
 function measureCharacter(char: string, fontSize: number): number {
     const baseWidth = char.charCodeAt(0) > 255 ? 0.92 : 0.52;
@@ -211,32 +238,75 @@ function resolveImageSize(
     };
 }
 
+function wrapParagraph(
+    text: string,
+    maxWidth: number,
+    fontSize: number
+): string[] {
+    const lines: string[] = [];
+    let current = '';
+    let currentWidth = 0;
+    // Index in `current` after the last space, where a line may be broken.
+    let breakAt = -1;
+
+    for (const char of Array.from(text)) {
+        const charWidth = measureCharacter(char, fontSize);
+        if (current && currentWidth + charWidth > maxWidth) {
+            if (char === ' ') {
+                lines.push(current.replace(/\s+$/, ''));
+                current = '';
+                currentWidth = 0;
+                breakAt = -1;
+                continue;
+            }
+
+            if (breakAt > 0) {
+                // Break at the last space instead of inside a word.
+                lines.push(current.slice(0, breakAt).replace(/\s+$/, ''));
+                current = current.slice(breakAt);
+            } else {
+                lines.push(current);
+                current = '';
+            }
+            currentWidth = measureText(current, fontSize);
+            breakAt = -1;
+        }
+
+        current += char;
+        currentWidth += charWidth;
+        if (char === ' ') {
+            breakAt = current.length;
+        }
+    }
+
+    if (current) {
+        lines.push(current);
+    }
+
+    return lines;
+}
+
 function wrapText(
     text: string,
     maxWidth: number,
     fontSize: number,
     locale: XMindLocale
 ): string[] {
-    const lines: string[] = [];
-    let current = '';
-    let currentWidth = 0;
     const fallbackText = translateXMind(locale, 'newTopicTitle');
-
-    for (const char of Array.from(text || fallbackText)) {
-        const charWidth = measureCharacter(char, fontSize);
-        if (current && currentWidth + charWidth > maxWidth) {
-            lines.push(current);
-            current = char;
-            currentWidth = charWidth;
-            continue;
-        }
-
-        current += char;
-        currentWidth += charWidth;
+    const lines: string[] = [];
+    for (const paragraph of (text || fallbackText)
+        .replace(/\r\n?/g, '\n')
+        .split('\n')) {
+        lines.push(
+            ...(paragraph === ''
+                ? ['']
+                : wrapParagraph(paragraph, maxWidth, fontSize))
+        );
     }
 
-    if (current) {
-        lines.push(current);
+    // A trailing line break in the title does not add an empty line.
+    while (lines.length > 1 && lines[lines.length - 1] === '') {
+        lines.pop();
     }
 
     return lines.length > 0 ? lines : [fallbackText];
@@ -343,15 +413,14 @@ function createDraft(
     const labelRowWidth =
         labelWidths.reduce((sum, width) => sum + width, 0) +
         Math.max(0, labelWidths.length - 1) * LABEL_GAP;
-    const iconItemCount =
-        markerIds.length +
-        extraIconCount +
-        (hasLink ? 1 : 0) +
-        (noteText ? 1 : 0);
-    const metadataItemCount =
-        iconItemCount + (numberingText ? 1 : 0) + (taskText ? 1 : 0);
+    // Markers sit in front of the text, link/note/attachment icons at the end;
+    // only numbering and task info keep a row of their own above the text.
+    const leftIconWidth = inlineIconsWidth(markerIds.length);
+    const rightIconWidth = inlineIconsWidth(
+        extraIconCount + (hasLink ? 1 : 0) + (noteText ? 1 : 0)
+    );
+    const metadataItemCount = (numberingText ? 1 : 0) + (taskText ? 1 : 0);
     const markerRowWidth =
-        iconItemCount * 16 +
         resolvedNumberingWidth +
         resolvedTaskWidth +
         Math.max(0, metadataItemCount - 1) * 4;
@@ -362,9 +431,10 @@ function createDraft(
             : undefined;
     const maxTextWidth = Math.max(
         8,
-        isRoot
-            ? (customWidth ?? MAX_NODE_WIDTH) - ROOT_HORIZONTAL_PADDING * 2
-            : (customWidth ?? MAX_NODE_WIDTH) - HORIZONTAL_PADDING * 2
+        (customWidth ?? MAX_NODE_WIDTH) -
+            horizontalPadding * 2 -
+            leftIconWidth -
+            rightIconWidth
     );
     const imageSize = resolveImageSize(topic, maxTextWidth);
     const imageBlockHeight = imageSize ? imageSize.height + IMAGE_GAP : 0;
@@ -382,7 +452,7 @@ function createDraft(
         Math.max(
             minWidth,
             Math.max(
-                textWidth,
+                textWidth + leftIconWidth + rightIconWidth,
                 labelRowWidth,
                 markerRowWidth,
                 imageSize?.width ?? 0
@@ -461,6 +531,10 @@ function createDraft(
         extraIconCount,
         hasLink,
         noteText,
+        leftIconWidth,
+        rightIconWidth,
+        horizontalPadding,
+        textWidth,
         labelTexts,
         labelWidths,
         imageDataUrl: topic.image?.dataUrl,
@@ -488,77 +562,77 @@ function splitRootChildren(children: DraftTopic[]): {
     };
 }
 
-function createTextLines(
-    lines: string[],
-    lineHeight: number,
-    markerIds: string[],
-    extraIconCount: number,
-    hasNumbering: boolean,
-    hasTaskInfo: boolean,
-    labelTexts: string[],
-    hasLink: boolean,
-    hasNote: boolean,
-    imageHeight: number
-): MindMapTextLine[] {
-    const textHeight = lines.length * lineHeight;
-    const hasMarkerRow =
-        markerIds.length > 0 ||
-        extraIconCount > 0 ||
-        hasNumbering ||
-        hasTaskInfo ||
-        hasLink ||
-        hasNote;
-    const imageBlockHeight = imageHeight > 0 ? imageHeight + IMAGE_GAP : 0;
+function hasMetadataRow(draft: DraftTopic): boolean {
+    return Boolean(draft.numberingText) || Boolean(draft.taskText);
+}
+
+function createTextLines(draft: DraftTopic): MindMapTextLine[] {
+    const lineHeight = draft.resolvedStyle.lineHeight;
+    const textHeight = draft.lines.length * lineHeight;
+    const imageBlockHeight =
+        draft.imageHeight > 0 ? draft.imageHeight + IMAGE_GAP : 0;
+    const hasMarkerRow = hasMetadataRow(draft);
     const metadataHeight =
         (hasMarkerRow ? MARKER_ROW_HEIGHT : 0) +
         imageBlockHeight +
-        (labelTexts.length > 0 ? LABEL_ROW_HEIGHT : 0);
+        (draft.labelTexts.length > 0 ? LABEL_ROW_HEIGHT : 0);
     const firstY =
         -(textHeight + metadataHeight) / 2 +
         (hasMarkerRow ? MARKER_ROW_HEIGHT : 0) +
         lineHeight * 0.72;
+    // The text area lies between the icons at both ends of the line.
+    const areaLeft =
+        -draft.width / 2 + draft.horizontalPadding + draft.leftIconWidth;
+    const areaRight =
+        draft.width / 2 - draft.horizontalPadding - draft.rightIconWidth;
+    const textAlign = draft.resolvedStyle.textAlign;
+    const x =
+        textAlign === 'left'
+            ? areaLeft
+            : textAlign === 'right'
+              ? areaRight
+              : (areaLeft + areaRight) / 2;
 
-    return lines.map((text, index) => ({
+    return draft.lines.map((text, index) => ({
         text,
-        x: 0,
+        x,
         y: firstY + index * lineHeight,
     }));
 }
 
-function createLabelLines(
-    labelTexts: string[],
-    labelWidths: number[],
-    textLines: string[],
-    lineHeight: number,
-    markerIds: string[],
-    extraIconCount: number,
-    hasNumbering: boolean,
-    hasTaskInfo: boolean,
-    hasLink: boolean,
-    hasNote: boolean,
-    imageHeight: number
-): MindMapLabelLine[] {
-    if (labelTexts.length === 0) {
+function createInlineIcons(draft: DraftTopic): MindMapInlineIcons {
+    const lineHeight = draft.resolvedStyle.lineHeight;
+    const lines = createTextLines(draft);
+    const y =
+        lines.length > 0
+            ? ((lines[0]?.y ?? 0) + (lines[lines.length - 1]?.y ?? 0)) / 2 -
+              lineHeight * 0.22
+            : 0;
+
+    return {
+        leftX: -draft.width / 2 + draft.horizontalPadding,
+        rightX: draft.width / 2 - draft.horizontalPadding,
+        y,
+    };
+}
+
+function createLabelLines(draft: DraftTopic): MindMapLabelLine[] {
+    if (draft.labelTexts.length === 0) {
         return [];
     }
 
-    const textHeight = textLines.length * lineHeight;
-    const hasMarkerRow =
-        markerIds.length > 0 ||
-        extraIconCount > 0 ||
-        hasNumbering ||
-        hasTaskInfo ||
-        hasLink ||
-        hasNote;
-    const imageBlockHeight = imageHeight > 0 ? imageHeight + IMAGE_GAP : 0;
+    const textHeight = draft.lines.length * draft.resolvedStyle.lineHeight;
+    const hasMarkerRow = hasMetadataRow(draft);
+    const imageBlockHeight =
+        draft.imageHeight > 0 ? draft.imageHeight + IMAGE_GAP : 0;
     const totalHeight =
         textHeight +
         (hasMarkerRow ? MARKER_ROW_HEIGHT : 0) +
         imageBlockHeight +
         LABEL_ROW_HEIGHT;
     const totalWidth =
-        labelWidths.reduce((sum, width) => sum + width, 0) +
-        Math.max(0, labelWidths.length - 1) * LABEL_GAP;
+        draft.labelWidths.reduce((sum, width) => sum + width, 0) +
+        Math.max(0, draft.labelWidths.length - 1) * LABEL_GAP;
     let nextX = -totalWidth / 2;
     const y =
         -totalHeight / 2 +
@@ -567,8 +641,8 @@ function createLabelLines(
         imageBlockHeight +
         LABEL_ROW_HEIGHT / 2;
 
-    return labelTexts.map((text, index) => {
-        const width = labelWidths[index] ?? labelWidth(text);
+    return draft.labelTexts.map((text, index) => {
+        const width = draft.labelWidths[index] ?? labelWidth(text);
         const label = {
             text,
             x: nextX + width / 2,
@@ -580,51 +654,32 @@ function createLabelLines(
     });
 }
 
-function createImageLayout(
-    dataUrl: string | undefined,
-    width: number,
-    height: number,
-    textLines: string[],
-    lineHeight: number,
-    markerIds: string[],
-    extraIconCount: number,
-    hasNumbering: boolean,
-    hasTaskInfo: boolean,
-    labelTexts: string[],
-    hasLink: boolean,
-    hasNote: boolean
-): MindMapImageLayout | undefined {
-    if (!dataUrl || width <= 0 || height <= 0) {
+function createImageLayout(draft: DraftTopic): MindMapImageLayout | undefined {
+    if (!draft.imageDataUrl || draft.imageWidth <= 0 || draft.imageHeight <= 0) {
         return undefined;
     }
 
-    const textHeight = textLines.length * lineHeight;
-    const hasMarkerRow =
-        markerIds.length > 0 ||
-        extraIconCount > 0 ||
-        hasNumbering ||
-        hasTaskInfo ||
-        hasLink ||
-        hasNote;
+    const textHeight = draft.lines.length * draft.resolvedStyle.lineHeight;
+    const hasMarkerRow = hasMetadataRow(draft);
     const totalHeight =
         textHeight +
         (hasMarkerRow ? MARKER_ROW_HEIGHT : 0) +
-        height +
+        draft.imageHeight +
         IMAGE_GAP +
-        (labelTexts.length > 0 ? LABEL_ROW_HEIGHT : 0);
+        (draft.labelTexts.length > 0 ? LABEL_ROW_HEIGHT : 0);
     const y =
         -totalHeight / 2 +
         (hasMarkerRow ? MARKER_ROW_HEIGHT : 0) +
         textHeight +
         IMAGE_GAP +
-        height / 2;
+        draft.imageHeight / 2;
 
     return {
-        dataUrl,
+        dataUrl: draft.imageDataUrl,
         x: 0,
         y,
-        width,
-        height,
+        width: draft.imageWidth,
+        height: draft.imageHeight,
     };
 }
 
@@ -680,45 +735,10 @@ function placeDraft(
         audioText: draft.audioText,
         hasLink: draft.hasLink,
         noteText: draft.noteText,
-        labels: createLabelLines(
-            draft.labelTexts,
-            draft.labelWidths,
-            draft.lines,
-            draft.resolvedStyle.lineHeight,
-            draft.markerIds,
-            draft.extraIconCount,
-            Boolean(draft.numberingText),
-            Boolean(draft.taskText),
-            draft.hasLink,
-            Boolean(draft.noteText),
-            draft.imageHeight
-        ),
-        image: createImageLayout(
-            draft.imageDataUrl,
-            draft.imageWidth,
-            draft.imageHeight,
-            draft.lines,
-            draft.resolvedStyle.lineHeight,
-            draft.markerIds,
-            draft.extraIconCount,
-            Boolean(draft.numberingText),
-            Boolean(draft.taskText),
-            draft.labelTexts,
-            draft.hasLink,
-            Boolean(draft.noteText)
-        ),
-        lines: createTextLines(
-            draft.lines,
-            draft.resolvedStyle.lineHeight,
-            draft.markerIds,
-            draft.extraIconCount,
-            Boolean(draft.numberingText),
-            Boolean(draft.taskText),
-            draft.labelTexts,
-            draft.hasLink,
-            Boolean(draft.noteText),
-            draft.imageHeight
-        ),
+        inlineIcons: createInlineIcons(draft),
+        labels: createLabelLines(draft),
+        image: createImageLayout(draft),
+        lines: createTextLines(draft),
         children,
         callouts,
     };
@@ -1010,45 +1030,10 @@ export function layoutMindMap(
         audioText: rootDraft.audioText,
         hasLink: rootDraft.hasLink,
         noteText: rootDraft.noteText,
-        labels: createLabelLines(
-            rootDraft.labelTexts,
-            rootDraft.labelWidths,
-            rootDraft.lines,
-            rootDraft.resolvedStyle.lineHeight,
-            rootDraft.markerIds,
-            rootDraft.extraIconCount,
-            Boolean(rootDraft.numberingText),
-            Boolean(rootDraft.taskText),
-            rootDraft.hasLink,
-            Boolean(rootDraft.noteText),
-            rootDraft.imageHeight
-        ),
-        image: createImageLayout(
-            rootDraft.imageDataUrl,
-            rootDraft.imageWidth,
-            rootDraft.imageHeight,
-            rootDraft.lines,
-            rootDraft.resolvedStyle.lineHeight,
-            rootDraft.markerIds,
-            rootDraft.extraIconCount,
-            Boolean(rootDraft.numberingText),
-            Boolean(rootDraft.taskText),
-            rootDraft.labelTexts,
-            rootDraft.hasLink,
-            Boolean(rootDraft.noteText)
-        ),
-        lines: createTextLines(
-            rootDraft.lines,
-            rootDraft.resolvedStyle.lineHeight,
-            rootDraft.markerIds,
-            rootDraft.extraIconCount,
-            Boolean(rootDraft.numberingText),
-            Boolean(rootDraft.taskText),
-            rootDraft.labelTexts,
-            rootDraft.hasLink,
-            Boolean(rootDraft.noteText),
-            rootDraft.imageHeight
-        ),
+        inlineIcons: createInlineIcons(rootDraft),
+        labels: createLabelLines(rootDraft),
+        image: createImageLayout(rootDraft),
+        lines: createTextLines(rootDraft),
         children: [],
         callouts: placeCallouts(rootDraft, 0, 0, 0, 1),
     };

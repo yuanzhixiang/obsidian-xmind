@@ -901,7 +901,11 @@ function parseTopic(
     // `fallbackTitle` is only used to build identifiers.
     const title = normalizeText(topic.title, '');
     const childrenByType = readTopicChildrenByType(topic, id, resources);
-    const markerRefs = normalizeArray(topic.markerRefs);
+    // `markerRefs` is the XMind 8 spelling, `markers` the newer one.
+    const markerRefs = [
+        ...normalizeArray(topic.markerRefs),
+        ...normalizeArray(topic.markers),
+    ];
     const labels = normalizeArray(topic.labels);
     const attachments = normalizeAttachments(topic);
 

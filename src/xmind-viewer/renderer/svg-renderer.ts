@@ -1477,52 +1477,200 @@ function appendAudioIcon(
     icon.appendChild(path);
 }
 
+const FLAG_COLORS: Partial<Record<string, string>> = {
+    red: '#e5484d',
+    orange: '#f2994a',
+    yellow: '#f2c94c',
+    green: '#2f9e6f',
+    blue: '#3b82f6',
+    purple: '#8b5cf6',
+    gray: '#8c959f',
+};
+const TASK_MARKER_COLOR = '#4a86d8';
+const TASK_PROGRESS_STEPS: Partial<Record<string, number>> = {
+    start: 0,
+    oct: 1,
+    quarter: 2,
+    '3oct': 3,
+    half: 4,
+    '5oct': 5,
+    '3quar': 6,
+    '7oct': 7,
+    done: 8,
+};
+
+function appendMarkerCircle(
+    ownerDocument: Document,
+    marker: SVGGElement,
+    fill: string
+): void {
+    const circle = createSvgElement(ownerDocument, 'circle');
+    setAttributes(circle, {
+        cx: 0,
+        cy: 0,
+        r: TOPIC_MARKER_SIZE / 2,
+        fill,
+    });
+    marker.appendChild(circle);
+}
+
+function appendMarkerGlyph(
+    ownerDocument: Document,
+    marker: SVGGElement,
+    d: string
+): void {
+    const path = createSvgElement(ownerDocument, 'path');
+    setAttributes(path, {
+        d,
+        fill: '#ffffff',
+        stroke: '#ffffff',
+        'stroke-width': 1.2,
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+    });
+    marker.appendChild(path);
+}
+
+function appendMarkerText(
+    ownerDocument: Document,
+    marker: SVGGElement,
+    value: string
+): void {
+    const text = createSvgElement(ownerDocument, 'text');
+    setAttributes(text, {
+        x: 0,
+        y: 3.6,
+        'text-anchor': 'middle',
+        fill: '#ffffff',
+        'font-size': 9,
+        'font-weight': 700,
+        'font-family':
+            '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    });
+    text.textContent = value;
+    marker.appendChild(text);
+}
+
+/**
+ * Draws one XMind marker. Flags, task progress and the common symbols have
+ * their own glyph; other markers show a coloured circle with a short label.
+ */
+function appendMarkerIcon(
+    ownerDocument: Document,
+    marker: SVGGElement,
+    markerId: string,
+    topic: MindMapLayoutTopic
+): void {
+    const normalized = markerId.toLowerCase();
+    const flag = /^flag-(.+)$/.exec(normalized);
+    if (flag) {
+        appendMarkerCircle(
+            ownerDocument,
+            marker,
+            FLAG_COLORS[flag[1]] ?? topic.resolvedStyle.branchColor
+        );
+        appendMarkerGlyph(ownerDocument, marker, 'M -2.4 -4 V 4 M -2.4 -3.6 H 3 L 1.4 -1.4 L 3 0.8 H -2.4');
+        return;
+    }
+
+    const task = /^task-(.+)$/.exec(normalized);
+    const steps = task ? TASK_PROGRESS_STEPS[task[1]] : undefined;
+    if (steps !== undefined) {
+        const radius = TOPIC_MARKER_SIZE / 2 - 1;
+        if (steps === 8) {
+            appendMarkerCircle(ownerDocument, marker, TASK_MARKER_COLOR);
+            appendDoneMarkerPath(ownerDocument, marker);
+            return;
+        }
+
+        const ring = createSvgElement(ownerDocument, 'circle');
+        setAttributes(ring, {
+            cx: 0,
+            cy: 0,
+            r: radius,
+            fill: '#ffffff',
+            stroke: TASK_MARKER_COLOR,
+            'stroke-width': 1.6,
+        });
+        marker.appendChild(ring);
+        if (steps > 0) {
+            // A pie slice, starting at twelve o'clock, clockwise.
+            const angle = (steps / 8) * Math.PI * 2;
+            const endX = radius * Math.sin(angle);
+            const endY = -radius * Math.cos(angle);
+            const pie = createSvgElement(ownerDocument, 'path');
+            setAttributes(pie, {
+                d: `M 0 0 L 0 ${-radius} A ${radius} ${radius} 0 ${steps > 4 ? 1 : 0} 1 ${endX} ${endY} Z`,
+                fill: TASK_MARKER_COLOR,
+            });
+            marker.appendChild(pie);
+        }
+        return;
+    }
+
+    if (normalized === 'symbol-exclam') {
+        appendMarkerCircle(ownerDocument, marker, '#e5484d');
+        appendMarkerText(ownerDocument, marker, '!');
+        return;
+    }
+
+    if (normalized === 'symbol-question') {
+        appendMarkerCircle(ownerDocument, marker, '#3b82f6');
+        appendMarkerText(ownerDocument, marker, '?');
+        return;
+    }
+
+    appendMarkerCircle(ownerDocument, marker, markerColor(markerId, topic));
+    if (normalized.includes('done')) {
+        appendDoneMarkerPath(ownerDocument, marker);
+        return;
+    }
+
+    appendMarkerText(
+        ownerDocument,
+        marker,
+        markerText(markerId) || markerId.slice(0, 1)
+    );
+}
+
+function textAnchor(textAlign: string): string {
+    if (textAlign === 'left') {
+        return 'start';
+    }
+
+    return textAlign === 'right' ? 'end' : 'middle';
+}
+
 function appendTopicMarkers(
     ownerDocument: Document,
     node: SVGGElement,
     topic: MindMapLayoutTopic
 ): void {
-    if (
-        topic.markerIds.length === 0 &&
-        !topic.numberingText &&
-        !topic.taskText &&
-        topic.attachmentCount === 0 &&
-        !topic.equationText &&
-        !topic.audioText &&
-        !topic.hasLink &&
-        !topic.noteText
-    ) {
+    appendNumberingAndTask(ownerDocument, node, topic);
+    appendInlineIcons(ownerDocument, node, topic);
+}
+
+/** Numbering and task info keep a row of their own above the text. */
+function appendNumberingAndTask(
+    ownerDocument: Document,
+    node: SVGGElement,
+    topic: MindMapLayoutTopic
+): void {
+    if (!topic.numberingText && !topic.taskText) {
         return;
     }
 
     const textHeight = topic.lines.length * topic.resolvedStyle.lineHeight;
     const labelsHeight = topic.labels.length > 0 ? TOPIC_LABEL_ROW_HEIGHT : 0;
     const totalHeight = TOPIC_MARKER_ROW_HEIGHT + textHeight + labelsHeight;
-    const extraIconCount =
-        (topic.attachmentCount > 0 ? 1 : 0) +
-        (topic.equationText ? 1 : 0) +
-        (topic.audioText ? 1 : 0);
-    const iconItemCount =
-        topic.markerIds.length +
-        extraIconCount +
-        (topic.hasLink ? 1 : 0) +
-        (topic.noteText ? 1 : 0);
     const metadataItemCount =
-        iconItemCount +
-        (topic.numberingText ? 1 : 0) +
-        (topic.taskText ? 1 : 0);
+        (topic.numberingText ? 1 : 0) + (topic.taskText ? 1 : 0);
     const rowWidth =
-        iconItemCount * TOPIC_MARKER_SIZE +
         (topic.numberingText ? topic.numberingWidth : 0) +
         (topic.taskText ? topic.taskWidth : 0) +
         Math.max(0, metadataItemCount - 1) * TOPIC_MARKER_GAP;
     let nextX = -rowWidth / 2;
     const y = -totalHeight / 2 + TOPIC_MARKER_ROW_HEIGHT / 2;
-    const nextIconX = (): number => {
-        const iconX = nextX + TOPIC_MARKER_SIZE / 2;
-        nextX += TOPIC_MARKER_SIZE + TOPIC_MARKER_GAP;
-        return iconX;
-    };
 
     if (topic.numberingText) {
         const numbering = createSvgElement(ownerDocument, 'g');
@@ -1604,121 +1752,136 @@ function appendTopicMarkers(
         node.appendChild(task);
         nextX += topic.taskWidth + TOPIC_MARKER_GAP;
     }
+}
 
-    if (topic.attachmentCount > 0) {
-        appendAttachmentIcon(
-            ownerDocument,
-            node,
-            topic,
-            nextIconX(),
-            y
-        );
-    }
+/**
+ * Markers sit in front of the text, link, note and other icons at its end,
+ * in the same line as the text (as in XMind).
+ */
+function appendInlineIcons(
+    ownerDocument: Document,
+    node: SVGGElement,
+    topic: MindMapLayoutTopic
+): void {
+    const { leftX, rightX, y } = topic.inlineIcons;
+    const slot = TOPIC_MARKER_SIZE + TOPIC_MARKER_GAP;
 
-    if (topic.equationText) {
-        appendEquationIcon(ownerDocument, node, topic, nextIconX(), y);
-    }
-
-    if (topic.audioText) {
-        appendAudioIcon(ownerDocument, node, topic, nextIconX(), y);
-    }
-
+    let nextLeft = leftX + TOPIC_MARKER_SIZE / 2;
     for (const markerId of topic.markerIds) {
-        const markerX = nextIconX();
         const marker = createSvgElement(ownerDocument, 'g');
         setAttributes(marker, {
-            transform: `translate(${markerX} ${y})`,
+            transform: `translate(${nextLeft} ${y})`,
             'data-marker-id': markerId,
         });
         marker.classList.add('xmind-topic-marker');
-
-        const circle = createSvgElement(ownerDocument, 'circle');
-        setAttributes(circle, {
-            cx: 0,
-            cy: 0,
-            r: TOPIC_MARKER_SIZE / 2,
-            fill: markerColor(markerId, topic),
-        });
-        marker.appendChild(circle);
-
-        if (markerId.toLowerCase().includes('done')) {
-            appendDoneMarkerPath(ownerDocument, marker);
-        } else {
-            const text = createSvgElement(ownerDocument, 'text');
-            setAttributes(text, {
-                x: 0,
-                y: 3.6,
-                'text-anchor': 'middle',
-                fill: '#ffffff',
-                'font-size': 9,
-                'font-weight': 700,
-                'font-family':
-                    '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-            });
-            text.textContent = markerText(markerId) || markerId.slice(0, 1);
-            marker.appendChild(text);
-        }
-
+        appendMarkerIcon(ownerDocument, marker, markerId, topic);
         node.appendChild(marker);
+        nextLeft += slot + 2;
     }
 
+    const rightIcons: ((x: number) => void)[] = [];
+    if (topic.attachmentCount > 0) {
+        rightIcons.push((x) =>
+            appendAttachmentIcon(ownerDocument, node, topic, x, y)
+        );
+    }
+    if (topic.equationText) {
+        rightIcons.push((x) =>
+            appendEquationIcon(ownerDocument, node, topic, x, y)
+        );
+    }
+    if (topic.audioText) {
+        rightIcons.push((x) =>
+            appendAudioIcon(ownerDocument, node, topic, x, y)
+        );
+    }
+    if (topic.noteText) {
+        rightIcons.push((x) => appendNoteIcon(ownerDocument, node, topic, x, y));
+    }
     if (topic.hasLink) {
-        const linkX = nextIconX();
-        const href = safeHref(topic.topic.href);
-        const linkNode = href
-            ? createSvgElement(ownerDocument, 'a')
-            : createSvgElement(ownerDocument, 'g');
-        setAttributes(linkNode, {
-            transform: `translate(${linkX} ${y})`,
-            'data-href': topic.topic.href ?? '',
-        });
-        if (href) {
-            linkNode.setAttribute('href', href);
-            linkNode.setAttribute('target', '_blank');
-            linkNode.setAttribute('rel', 'noopener noreferrer');
-            linkNode.setAttribute('cursor', 'pointer');
-        }
-        linkNode.classList.add('xmind-topic-link');
-        if (!href) {
-            linkNode.classList.add('is-disabled');
-        }
-
-        const circle = createSvgElement(ownerDocument, 'circle');
-        setAttributes(circle, {
-            cx: 0,
-            cy: 0,
-            r: TOPIC_MARKER_SIZE / 2,
-            fill: href ? topic.resolvedStyle.branchColor : '#8c959f',
-        });
-        linkNode.appendChild(circle);
-
-        const chain = createSvgElement(ownerDocument, 'path');
-        setAttributes(chain, {
-            d: 'M -4 1 C -6 1 -6 -3 -4 -3 L -1 -3 M 1 -3 L 4 -3 C 6 -3 6 1 4 1 L 1 1 M -2 -1 L 2 -1',
-            fill: 'none',
-            stroke: '#ffffff',
-            'stroke-width': 1.4,
-            'stroke-linecap': 'round',
-            'stroke-linejoin': 'round',
-        });
-        linkNode.appendChild(chain);
-        node.appendChild(linkNode);
+        rightIcons.push((x) => appendLinkIcon(ownerDocument, node, topic, x, y));
     }
 
-    if (!topic.noteText) {
-        return;
+    // The first icon of the group is the leftmost one, the group ends at the
+    // right edge of the text line.
+    let nextRight =
+        rightX -
+        TOPIC_MARKER_SIZE / 2 -
+        (rightIcons.length - 1) * (slot + 2);
+    for (const draw of rightIcons) {
+        draw(nextRight);
+        nextRight += slot + 2;
+    }
+}
+
+function appendLinkIcon(
+    ownerDocument: Document,
+    node: SVGGElement,
+    topic: MindMapLayoutTopic,
+    x: number,
+    y: number
+): void {
+    const href = safeHref(topic.topic.href);
+    const linkNode = href
+        ? createSvgElement(ownerDocument, 'a')
+        : createSvgElement(ownerDocument, 'g');
+    setAttributes(linkNode, {
+        transform: `translate(${x} ${y})`,
+        'data-href': topic.topic.href ?? '',
+    });
+    if (href) {
+        linkNode.setAttribute('href', href);
+        linkNode.setAttribute('target', '_blank');
+        linkNode.setAttribute('rel', 'noopener noreferrer');
+        linkNode.setAttribute('cursor', 'pointer');
+    }
+    linkNode.classList.add('xmind-topic-link');
+    if (!href) {
+        linkNode.classList.add('is-disabled');
     }
 
-    const noteX = nextIconX();
+    // A transparent hit area, so the thin glyph is easy to click.
+    const hitArea = createSvgElement(ownerDocument, 'rect');
+    setAttributes(hitArea, {
+        x: -TOPIC_MARKER_SIZE / 2,
+        y: -TOPIC_MARKER_SIZE / 2,
+        width: TOPIC_MARKER_SIZE,
+        height: TOPIC_MARKER_SIZE,
+        fill: 'transparent',
+    });
+    linkNode.appendChild(hitArea);
+
+    // "Open externally": a square open at the top right with an arrow.
+    const glyph = createSvgElement(ownerDocument, 'path');
+    setAttributes(glyph, {
+        d: 'M -1.5 -4.5 H -4.5 V 4.5 H 4.5 V 1.5 M 0 0 L 4.8 -4.8 M 1.2 -4.8 H 4.8 V -1.2',
+        fill: 'none',
+        stroke: href ? textFill(topic) : '#8c959f',
+        'stroke-width': 1.3,
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+    });
+    linkNode.appendChild(glyph);
+    node.appendChild(linkNode);
+}
+
+function appendNoteIcon(
+    ownerDocument: Document,
+    node: SVGGElement,
+    topic: MindMapLayoutTopic,
+    x: number,
+    y: number
+): void {
+    const noteX = x;
     const note = createSvgElement(ownerDocument, 'g');
     setAttributes(note, {
         transform: `translate(${noteX} ${y})`,
-        'data-note': topic.noteText,
+        'data-note': topic.noteText ?? '',
     });
     note.classList.add('xmind-topic-note');
 
     const title = createSvgElement(ownerDocument, 'title');
-    title.textContent = topic.noteText;
+    title.textContent = topic.noteText ?? '';
     note.appendChild(title);
 
     const circle = createSvgElement(ownerDocument, 'circle');
@@ -1742,6 +1905,7 @@ function appendTopicMarkers(
     note.appendChild(page);
     node.appendChild(note);
 }
+
 
 function appendTopicLabels(
     ownerDocument: Document,
@@ -2000,13 +2164,16 @@ function appendTopic(
 
     const text = createSvgElement(ownerDocument, 'text');
     setAttributes(text, {
-        'text-anchor': 'middle',
+        'text-anchor': textAnchor(topic.resolvedStyle.textAlign),
         fill: textFill(topic),
         'font-size': topic.resolvedStyle.fontSize,
         'font-weight': topic.resolvedStyle.fontWeight,
         'font-style': topic.resolvedStyle.fontStyle,
         'font-family': topic.resolvedStyle.fontFamily,
     });
+    if (topic.resolvedStyle.textDecoration) {
+        text.setAttribute('text-decoration', topic.resolvedStyle.textDecoration);
+    }
 
     for (const line of topic.lines) {
         const tspan = createSvgElement(ownerDocument, 'tspan');

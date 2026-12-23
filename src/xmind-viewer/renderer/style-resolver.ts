@@ -27,6 +27,7 @@ export interface XMindResolvedTopicStyle {
     fontStyle: string;
     fontFamily: string;
     textAlign: string;
+    textDecoration?: string;
     shapeClass?: string;
 }
 
@@ -112,6 +113,30 @@ function propertyValue(
 
     const themeValue = getRecordValue(themeProperties, key);
     return isInherited(themeValue) ? undefined : themeValue;
+}
+
+/**
+ * Layers property records, later ones win. Values that only say "inherited"
+ * never override a value from an earlier layer.
+ */
+function mergeProperties(
+    ...layers: (XMindRawRecord | undefined)[]
+): XMindRawRecord {
+    const merged: XMindRawRecord = {};
+    for (const layer of layers) {
+        if (!layer) {
+            continue;
+        }
+
+        for (const key of Object.keys(layer)) {
+            const value = layer[key];
+            if (!isInherited(value)) {
+                merged[key] = value;
+            }
+        }
+    }
+
+    return merged;
 }
 
 function parseUnit(value: unknown, fallback: number): number {
@@ -241,26 +266,51 @@ function mixWithWhite(color: string, amount: number): string {
     );
 }
 
+function isDarkColor(color: string): boolean {
+    const rgb = hexToRgb(color);
+    if (!rgb) {
+        return false;
+    }
+
+    // Relative luminance, good enough to pick black or white text.
+    const luminance =
+        (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+    return luminance < 0.5;
+}
+
 function resolveFill(
     depth: number,
-    themeFillPattern: unknown,
+    role: XMindTopicStyleRole,
+    fillPattern: unknown,
     fillValue: unknown,
+    forceNoFill: boolean,
     topicBranchColor: string,
     branchLightColor: string
 ): string {
     const fill = stringValue(fillValue);
-    const fillPattern = stringValue(themeFillPattern);
+    const pattern = stringValue(fillPattern);
 
-    if (fill && !(depth === 0 && fillPattern === 'none')) {
+    // A topic or its class (for example `expiredTopic`) asks for no fill.
+    if (forceNoFill && !fill) {
+        return 'none';
+    }
+
+    if (fill && !(depth === 0 && pattern === 'none')) {
         return fill;
     }
 
-    if (depth === 0 && fillPattern === 'none') {
+    if (depth === 0 && pattern === 'none') {
         return 'none';
     }
 
     if (depth === 1) {
         return topicBranchColor;
+    }
+
+    // XMind tints the second level with the branch colour; deeper topics
+    // have no fill unless their own style or class gives one.
+    if (depth >= 3 && role === 'topic') {
+        return 'none';
     }
 
     return branchLightColor;
@@ -280,7 +330,17 @@ function resolveTextFill(
         return '#111827';
     }
 
+    // Text on a dark fill (for example `importantTopic`) is white.
+    if (isDarkColor(fill)) {
+        return '#ffffff';
+    }
+
     return DEFAULT_TEXT_FILL;
+}
+
+function resolveTextDecoration(value: unknown): string | undefined {
+    const decoration = stringValue(value);
+    return decoration && decoration !== 'none' ? decoration : undefined;
 }
 
 function resolveStrokeDashArray(linePattern: unknown): string | undefined {
@@ -386,17 +446,29 @@ export function createXMindStyleResolver(
             branchIndex: number,
             role: XMindTopicStyleRole = 'topic'
         ): XMindResolvedTopicStyle {
-            const themeTopicProperties = themeProperties(
-                sheet,
-                topicThemeKey(depth, role)
-            );
+            // Priority: own style > class (`importantTopic`, ...) > level theme.
+            const classProperties =
+                topic.className && topic.className !== 'topic'
+                    ? themeProperties(sheet, topic.className)
+                    : undefined;
             const ownProperties = topicProperties(topic);
+            const themeTopicProperties = mergeProperties(
+                themeProperties(sheet, topicThemeKey(depth, role)),
+                classProperties
+            );
             const topicBranchColor = branchColor(map, branchIndex);
             const branchLightColor = mixWithWhite(topicBranchColor, 0.82);
+            const forceNoFill =
+                stringValue(getRecordValue(ownProperties, 'fill-pattern')) ===
+                    'none' ||
+                stringValue(getRecordValue(classProperties, 'fill-pattern')) ===
+                    'none';
             const fill = resolveFill(
                 depth,
+                role,
                 propertyValue(ownProperties, themeTopicProperties, 'fill-pattern'),
                 propertyValue(ownProperties, themeTopicProperties, 'svg:fill'),
+                forceNoFill,
                 topicBranchColor,
                 branchLightColor
             );
@@ -483,6 +555,13 @@ export function createXMindStyleResolver(
                             'fo:text-align'
                         )
                     ) ?? 'center',
+                textDecoration: resolveTextDecoration(
+                    propertyValue(
+                        ownProperties,
+                        themeTopicProperties,
+                        'fo:text-decoration'
+                    )
+                ),
                 shapeClass: stringValue(
                     propertyValue(
                         ownProperties,
